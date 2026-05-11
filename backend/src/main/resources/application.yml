@@ -1,0 +1,93 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+
+spring:
+  application:
+    name: warehouse-backend
+
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/warehouse_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: 092802
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password:
+      database: 0
+      timeout: 3000ms
+
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # 兼容已有生产/测试库：非空库首次接入 Flyway 时先打基线，避免历史脚本重复执行
+    baseline-on-migrate: true
+    baseline-version: 9
+
+mybatis-plus:
+  mapper-locations: classpath:/mapper/**/*.xml
+  type-aliases-package: com.warehouse.module.*.entity
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# JWT 配置
+jwt:
+  secret: warehouse-s2b2c-platform-jwt-secret-key-must-be-at-least-256-bits-long
+  expiration: 86400000        # 24小时（毫秒）
+  refresh-expiration: 604800000  # 7天（毫秒）
+
+# Knife4j 接口文档
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
+    enable-swagger-models: true
+    enable-document-manage: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+# 中国邮政接口配置（测试环境，正式上线时需更换正式环境地址）
+china-post:
+  barcode-url: https://211.156.197.248:443/pcpErp-web/a/pcp/barCodesAssgine/barCodeService
+  order-url: https://211.156.197.248:443/pcpErp-web/a/pcp/orderService/orderAndCode
+  label-url: https://211.156.197.248:443/pcpErp-web/a/pcp/labelService/getLabelByBatchNo
+  cancel-url: https://211.156.197.248:443/pcpErp-web/a/pcp/orderService/orderCancel
+  connect-timeout: 10000
+  read-timeout: 30000
+
+# 货满舱（维斯特诺）OMS API 配置
+# 签名算法：MD5(MD5(AccessToken)+Timestamp) 大写
+# 密钥来源：登录 https://vstn.huomc.com → 个人中心 → API管理
+huomc:
+  base-url: https://vstn.huomc.com
+  # TokenID 示例值：745（请替换为您的真实 TokenID）
+  token-id: 745
+  # AccessToken（请替换为您的真实 AccessToken，切勿硬编码在代码中）
+  access-token: 65R6dggTkMBHYoFmssIyICvuG9Qy9PYB
+  connect-timeout: 10000
+  read-timeout: 30000
+
+logging:
+  level:
+    com.warehouse: debug
+    org.springframework.security: info

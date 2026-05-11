@@ -1,0 +1,101 @@
+/** @type {import('tailwindcss').Config} */
+export default {
+  content: ['./index.html', './src/**/*.{vue,js,ts,jsx,tsx}'],
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        // === Design System: "Digital Concierge" — Palette A: Geek Blue ===
+        'primary':                  '#005bbf',
+        'primary-container':        '#1a73e8',
+        'primary-fixed':            '#d8e2ff',
+        'primary-fixed-dim':        '#adc7ff',
+        'on-primary':               '#ffffff',
+        'on-primary-container':     '#ffffff',
+        'on-primary-fixed':         '#001a41',
+        'on-primary-fixed-variant': '#004493',
+        'inverse-primary':          '#adc7ff',
+
+        'secondary':                '#475e8c',
+        'secondary-container':      '#b2c9fe',
+        'secondary-fixed':          '#d8e2ff',
+        'secondary-fixed-dim':      '#afc7fb',
+        'on-secondary':             '#ffffff',
+        'on-secondary-container':   '#3d5481',
+        'on-secondary-fixed':       '#001a41',
+        'on-secondary-fixed-variant': '#2e4673',
+
+        'tertiary':                 '#9e4300',
+        'tertiary-container':       '#c55500',
+        'tertiary-fixed':           '#ffdbcb',
+        'tertiary-fixed-dim':       '#ffb691',
+        'on-tertiary':              '#ffffff',
+        'on-tertiary-container':    '#0e0200',
+        'on-tertiary-fixed':        '#341100',
+        'on-tertiary-fixed-variant': '#783100',
+
+        'error':                    '#ba1a1a',
+        'error-container':          '#ffdad6',
+        'on-error':                 '#ffffff',
+        'on-error-container':       '#93000a',
+
+        'success':                  '#1a7f4b',
+        'success-container':        '#d3f5e4',
+        'on-success':               '#ffffff',
+
+        'background':               '#f6fafe',
+        'surface':                  '#f6fafe',
+        'surface-bright':           '#f6fafe',
+        'surface-dim':              '#d6dade',
+        'surface-tint':             '#005bc0',
+        'surface-variant':          '#dfe3e7',
+        'surface-container-lowest': '#ffffff',
+        'surface-container-low':    '#f0f4f8',
+        'surface-container':        '#eaeef2',
+        'surface-container-high':   '#e4e9ed',
+        'surface-container-highest':'#dfe3e7',
+
+        'on-surface':               '#171c1f',
+        'on-surface-variant':       '#414754',
+        'on-background':            '#171c1f',
+        'outline':                  '#727785',
+        'outline-variant':          '#c1c6d6',
+
+        'inverse-surface':          '#2c3134',
+        'inverse-on-surface':       '#edf1f5',
+      },
+      borderRadius: {
+        DEFAULT: '0.25rem',
+        sm:      '0.375rem',
+        md:      '0.5rem',
+        lg:      '0.5rem',
+        xl:      '0.75rem',
+        '2xl':   '1rem',
+        '3xl':   '1.5rem',
+        '4xl':   '2rem',
+        full:    '9999px',
+      },
+      fontFamily: {
+        sans:     ['Plus Jakarta Sans', 'Noto Sans SC', 'sans-serif'],
+        headline: ['Plus Jakarta Sans', 'sans-serif'],
+        body:     ['Plus Jakarta Sans', 'sans-serif'],
+        label:    ['Plus Jakarta Sans', 'sans-serif'],
+      },
+      boxShadow: {
+        'primary-sm': '0 2px 8px 0 rgba(0,91,191,0.12)',
+        'primary-md': '0 4px 24px 0 rgba(0,91,191,0.18)',
+        'ambient':    '0 0 32px 0 rgba(23,28,31,0.04)',
+        'card':       '0 1px 3px 0 rgba(23,28,31,0.06), 0 1px 2px -1px rgba(23,28,31,0.06)',
+      },
+      animation: {
+        'slide-in': 'slideIn 0.3s ease-out',
+        'fade-in':  'fadeIn 0.2s ease-out',
+      },
+      keyframes: {
+        slideIn: { from: { opacity: '0', transform: 'translateY(8px)' }, to: { opacity: '1', transform: 'translateY(0)' } },
+        fadeIn:  { from: { opacity: '0' }, to: { opacity: '1' } },
+      },
+    },
+  },
+  plugins: [require('@tailwindcss/forms')],
+}

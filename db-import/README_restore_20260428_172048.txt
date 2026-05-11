@@ -1,0 +1,24 @@
+Warehouse database export
+Generated: 2026-04-28 17:20 Asia/Shanghai
+Database: warehouse_db
+
+Files:
+- warehouse_db_20260428_172048.sql: full MySQL dump with schema and data.
+
+Restore on another computer:
+1. Make sure MySQL is running.
+2. Run:
+   mysql -u root -p < warehouse_db_20260428_172048.sql
+
+If the target MySQL root password is 092802, you can also run:
+   mysql -u root -p092802 < warehouse_db_20260428_172048.sql
+
+Project backend config expects:
+- host: localhost
+- port: 3306
+- database: warehouse_db
+- username: root
+- password: 092802
+
+If your target computer uses a different MySQL password, update:
+backend/src/main/resources/application.yml

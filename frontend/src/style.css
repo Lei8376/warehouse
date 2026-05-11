@@ -1,0 +1,156 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ===== Base Reset ===== */
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  font-family: 'Plus Jakarta Sans', 'Noto Sans SC', sans-serif;
+  background-color: #f6fafe;
+  color: #171c1f;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ===== Material Symbols Default Variation ===== */
+.material-symbols-outlined {
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  user-select: none;
+}
+.icon-filled {
+  font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;
+}
+
+/* ===== Design System Components ===== */
+@layer components {
+
+  /* Sidebar Nav Item */
+  .nav-item {
+    @apply flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium
+           text-on-surface-variant transition-all duration-200 cursor-pointer
+           hover:bg-surface-container-lowest hover:text-primary
+           hover:translate-x-0.5;
+  }
+  .nav-item.active {
+    @apply bg-primary text-white shadow-primary-sm
+           hover:bg-primary hover:text-white hover:translate-x-0;
+  }
+  .nav-item.active .material-symbols-outlined {
+    font-variation-settings: 'FILL' 1, 'wght' 600, 'GRAD' 0, 'opsz' 24;
+  }
+
+  /* Cards */
+  .card {
+    @apply bg-surface-container-lowest rounded-3xl p-8 shadow-card
+           transition-all duration-200;
+  }
+  .card-hover {
+    @apply card hover:shadow-primary-md hover:border hover:border-primary/5;
+  }
+  .card-section {
+    @apply bg-surface-container-low rounded-3xl p-8;
+  }
+
+  /* Buttons */
+  .btn-primary {
+    @apply px-6 py-3 bg-primary text-white font-bold text-sm rounded-xl
+           shadow-primary-sm hover:opacity-90 hover:-translate-y-px
+           active:scale-95 transition-all;
+  }
+  .btn-secondary {
+    @apply px-6 py-3 bg-surface-container-high text-on-surface font-bold text-sm
+           rounded-xl hover:bg-surface-container-highest active:scale-95 transition-all;
+  }
+  .btn-ghost {
+    @apply px-6 py-3 text-primary font-bold text-sm rounded-xl
+           active:scale-95 transition-all;
+  }
+  .btn-ghost:hover { background-color: rgb(0 91 191 / 0.08); }
+
+  /* Form Inputs */
+  .input-field {
+    @apply w-full px-4 py-3 bg-surface-container-high border-none rounded-xl
+           text-sm text-on-surface placeholder:text-outline
+           focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
+           transition-all outline-none;
+  }
+
+  /* Status Badges */
+  .badge {
+    @apply px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide;
+  }
+  .badge-pending  { @apply bg-tertiary-fixed text-on-tertiary-fixed-variant; }
+  .badge-active   { @apply bg-secondary-container text-on-secondary-container; }
+  .badge-success  { @apply bg-green-100 text-green-700; }
+  .badge-error    { @apply bg-error-container text-on-error-container; }
+  .badge-grey     { @apply bg-surface-container-highest text-on-surface-variant; }
+
+  /* Stat Card */
+  .stat-card {
+    @apply bg-surface-container-lowest rounded-2xl p-6 shadow-card;
+  }
+
+  /* Page Header */
+  .page-header {
+    @apply mb-10 mt-2;
+  }
+  .page-title {
+    @apply text-[2.5rem] font-bold text-on-surface tracking-tight leading-tight;
+  }
+  .page-subtitle {
+    @apply text-on-surface-variant text-base mt-2;
+  }
+
+  /* Section Label */
+  .section-label {
+    @apply flex items-center gap-3 mb-6;
+  }
+  .section-label::before {
+    content: '';
+    @apply block w-1 h-5 bg-primary rounded-full;
+  }
+  .section-title {
+    @apply text-base font-bold text-on-surface;
+  }
+
+  /* Table */
+  .data-table {
+    @apply w-full text-sm;
+  }
+  .data-table thead tr {
+    @apply border-b border-surface-container-high;
+  }
+  .data-table th {
+    @apply px-5 py-4 text-left text-[10px] font-bold text-outline uppercase tracking-wider;
+  }
+  .data-table td {
+    @apply px-5 py-4;
+  }
+  .data-table tbody tr {
+    @apply border-b border-surface-container-low hover:bg-surface-container-low/50
+           transition-colors;
+  }
+}
+
+/* ===== Scrollbar ===== */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #c1c6d6; border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: #727785; }
+
+/* ===== Vue Transitions ===== */
+.fade-enter-active, .fade-leave-active { transition: opacity 0.15s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+.slide-up-enter-active, .slide-up-leave-active { transition: all 0.2s ease; }
+.slide-up-enter-from, .slide-up-leave-to { opacity: 0; transform: translateY(8px); }
+
+/* ===== Dot Pattern Background ===== */
+.bg-dot-pattern {
+  background-image: radial-gradient(circle at 2px 2px, #1a73e810 1px, transparent 0);
+  background-size: 40px 40px;
+}
+
+/* ===== Override Element Plus to match design system ===== */
+.el-message { font-family: 'Plus Jakarta Sans', sans-serif !important; border-radius: 12px !important; }
+.el-message-box { border-radius: 16px !important; font-family: 'Plus Jakarta Sans', sans-serif !important; }

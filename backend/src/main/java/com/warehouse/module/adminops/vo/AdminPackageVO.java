@@ -38,4 +38,5 @@ public class AdminPackageVO {
     private String deliveryMode;
     private String carrier;
     private String goodsName;
+    private String inboundImages;
 }

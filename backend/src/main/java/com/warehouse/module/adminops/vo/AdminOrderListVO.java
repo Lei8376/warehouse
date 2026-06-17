@@ -4,6 +4,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 public class AdminOrderListVO {
@@ -50,6 +51,7 @@ public class AdminOrderListVO {
     private String mediaRequirement;
     private String status;
     private String nextStep;
+    private List<PackageSummary> packages;
     private LocalDateTime createdAt;
     private LocalDateTime pickTime;
     private LocalDateTime packTime;
@@ -57,4 +59,14 @@ public class AdminOrderListVO {
     private LocalDateTime payTime;
     private LocalDateTime shipTime;
     private LocalDateTime receiveTime;
+
+    @Data
+    public static class PackageSummary {
+        private Long parcelId;
+        private String trackingNo;
+        private String goodsName;
+        private Object weight;
+        private String shelfNo;
+        private Integer pickStatus;
+    }
 }

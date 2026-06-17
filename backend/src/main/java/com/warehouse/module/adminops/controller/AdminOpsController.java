@@ -2,6 +2,7 @@ package com.warehouse.module.adminops.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.warehouse.common.Result;
+import com.warehouse.module.adminops.dto.AdminCreatePackOrderRequest;
 import com.warehouse.module.adminops.dto.AdminCreatePackageRequest;
 import com.warehouse.module.adminops.dto.BulkWaybillActionRequest;
 import com.warehouse.module.adminops.dto.InboundPackageRequest;
@@ -25,7 +26,9 @@ import com.warehouse.module.adminops.dto.WarehouseConfigSaveRequest;
 import com.warehouse.module.adminops.entity.WarehouseConfig;
 import com.warehouse.module.adminops.service.AdminOpsService;
 import com.warehouse.module.adminops.vo.AdminOrderListVO;
+import com.warehouse.module.adminops.vo.AdminPackOrderCreateResultVO;
 import com.warehouse.module.adminops.vo.AdminPackageVO;
+import com.warehouse.module.adminops.vo.InStockUserVO;
 import com.warehouse.module.adminops.vo.AdminWaybillVO;
 import com.warehouse.module.adminops.vo.OrderPackDetailVO;
 import com.warehouse.module.adminops.vo.OrderPickDetailVO;
@@ -76,6 +79,37 @@ public class AdminOpsController {
         return Result.success(adminOpsService.pagePackages(current, size,
                 "outbound".equals(status) ? null : statusInt,
                 "outbound".equals(status), keyword, searchType, dateFrom, dateTo));
+    }
+
+    @GetMapping("/packages/in-stock-users")
+    public Result<IPage<InStockUserVO>> inStockUsers(
+            @RequestParam(defaultValue = "1") Integer current,
+            @RequestParam(defaultValue = "20") Integer size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo) {
+        return Result.success(adminOpsService.pageInStockUsers(current, size, keyword, dateFrom, dateTo));
+    }
+
+    @GetMapping("/users/{userId}/in-stock-parcels")
+    public Result<List<AdminPackageVO>> userInStockParcels(
+            @PathVariable Long userId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String warehouseCode,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo) {
+        return Result.success(adminOpsService.listUserInStockParcels(userId, keyword, warehouseCode, dateFrom, dateTo));
+    }
+
+    @GetMapping("/users/{userId}/addresses")
+    public Result<List<Map<String, Object>>> userAddresses(@PathVariable Long userId) {
+        return Result.success(adminOpsService.listUserAddresses(userId));
+    }
+
+    @PostMapping("/pack-orders")
+    public Result<AdminPackOrderCreateResultVO> createPackOrder(@RequestBody AdminCreatePackOrderRequest request) {
+        return Result.success(adminOpsService.createAdminPackOrder(request,
+                SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole()));
     }
 
     @GetMapping("/orders")

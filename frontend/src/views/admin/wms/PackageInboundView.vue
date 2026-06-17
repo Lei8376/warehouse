@@ -69,13 +69,13 @@
           v-model="scanTrackingNo"
           data-scan-input="true"
           @input="scheduleScanInbound"
-          @keyup.enter="handleScanInbound"
+          @keydown.enter.stop.prevent="handleScanEnter"
           type="text"
           placeholder="扫描/输入包裹单号，自动打开入库"
           class="input-field h-10 text-sm flex-1"
           autofocus
         />
-        <button @click="handleScanInbound" :disabled="scanLoading" class="btn-primary h-10 px-3 rounded-xl text-sm font-bold whitespace-nowrap">
+        <button @click="handleScanButton" :disabled="scanLoading" class="btn-primary h-10 px-3 rounded-xl text-sm font-bold whitespace-nowrap">
           {{ scanLoading ? '查询中...' : '扫码入库' }}
         </button>
       </div>
@@ -313,11 +313,11 @@
     </div>
 
     <!-- 摄像头拍照弹窗（公用） -->
-    <div v-if="cameraDialog" class="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4" @click.self="closeCamera">
+    <div v-if="cameraDialog" class="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4" @click.self="() => closeCamera()">
       <div class="bg-surface-container-lowest rounded-3xl overflow-hidden w-full max-w-sm shadow-primary-md">
         <div class="p-4 flex items-center justify-between border-b border-surface-container-low">
           <h4 class="font-bold text-on-surface">摄像头拍照</h4>
-          <button @click="closeCamera" class="p-1 rounded-lg text-outline hover:text-on-surface">
+          <button @click="() => closeCamera()" class="p-1 rounded-lg text-outline hover:text-on-surface">
             <span class="material-symbols-outlined">close</span>
           </button>
         </div>
@@ -336,13 +336,16 @@
             </div>
           </div>
           <div class="flex gap-3">
-            <button @click="takePhoto" :disabled="cameraLoading || !!cameraError"
+            <button @click="handleCameraShoot" :disabled="cameraLoading || !!cameraError"
               class="flex-1 btn-primary flex items-center justify-center gap-2 py-3">
-              <span class="material-symbols-outlined">photo_camera</span>拍照
+              <span class="material-symbols-outlined">photo_camera</span>
+              拍照
             </button>
-            <button @click="closeCamera" class="btn-secondary px-5">完成</button>
+            <button @click="handleCameraDone" class="btn-secondary px-5">
+              完成
+            </button>
           </div>
-          <p class="text-xs text-outline text-center">点击"拍照"添加照片，可多次拍摄，完成后点"完成"</p>
+          <p class="text-xs text-outline text-center">{{ cameraHintText }}</p>
         </div>
       </div>
     </div>
@@ -822,16 +825,27 @@ function removePhoto(target: 'inbound' | 'outbound' | 'modify', i: number) {
 const cameraDialog = ref(false)
 const cameraLoading = ref(false)
 const cameraError = ref('')
+const inboundPhotoReady = ref(false)
 const videoRef = ref<HTMLVideoElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let mediaStream: MediaStream | null = null
 let cameraTarget: 'inbound' | 'outbound' | 'modify' = 'inbound'
+
+const cameraHintText = computed(() => {
+  if (cameraTarget === 'inbound') {
+    return inboundPhotoReady.value
+      ? '照片已添加，再按一次回车完成入库并回到扫码框'
+      : '点击"拍照"或按回车添加照片，拍照成功后回到入库弹窗'
+  }
+  return '点击"拍照"添加照片，可多次拍摄，完成后点"完成"'
+})
 
 async function openCamera(target: 'inbound' | 'outbound' | 'modify') {
   cameraTarget = target
   cameraDialog.value = true
   cameraLoading.value = true
   cameraError.value = ''
+  if (target === 'inbound') inboundPhotoReady.value = false
   await new Promise(r => setTimeout(r, 50))
   try {
     mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
@@ -843,7 +857,7 @@ async function openCamera(target: 'inbound' | 'outbound' | 'modify') {
   } finally { cameraLoading.value = false }
 }
 
-function takePhoto() {
+function capturePhoto() {
   if (!videoRef.value || !canvasRef.value || cameraLoading.value || cameraError.value) return false
   const video = videoRef.value, canvas = canvasRef.value
   canvas.width = video.videoWidth || 640
@@ -863,6 +877,14 @@ function takePhoto() {
   return true
 }
 
+function handleCameraShoot() {
+  if (!capturePhoto()) return
+  if (cameraTarget === 'inbound') {
+    inboundPhotoReady.value = true
+    closeCamera()
+  }
+}
+
 function closeCamera() {
   mediaStream?.getTracks().forEach(t => t.stop())
   mediaStream = null
@@ -873,14 +895,22 @@ async function handleInboundEnter(e: KeyboardEvent) {
   if (!inboundDialog.value || e.key !== 'Enter') return
   const target = e.target as HTMLElement | null
   if (target?.tagName === 'TEXTAREA') return
+  if ((e as KeyboardEvent).repeat) return
   e.preventDefault()
+  e.stopPropagation()
   if (cameraDialog.value) {
-    if (takePhoto() && cameraTarget === 'inbound') {
-      await finishInboundAfterPhoto()
-    }
+    handleCameraShoot()
+    return
+  }
+  if (inboundPhotoReady.value) {
+    await finishInboundAfterPhoto()
     return
   }
   await openCamera('inbound')
+}
+
+async function handleCameraDone() {
+  closeCamera()
 }
 
 async function finishInboundAfterPhoto() {
@@ -1053,14 +1083,27 @@ function scheduleScanInbound() {
   const trackingNo = scanTrackingNo.value.trim()
   if (trackingNo.length < 4 || scanLoading.value) return
   scanTimer = setTimeout(() => {
-    handleScanInbound()
+    handleScanInbound({ silentEmpty: true })
   }, 250)
 }
 
-async function handleScanInbound() {
+function handleScanEnter() {
+  if (!scanTrackingNo.value.trim()) return
+  handleScanInbound({ silentEmpty: true })
+}
+
+function handleScanButton() {
+  handleScanInbound({ silentEmpty: false })
+}
+
+async function handleScanInbound(options: { silentEmpty?: boolean } = {}) {
+  if (scanTimer) {
+    clearTimeout(scanTimer)
+    scanTimer = null
+  }
   const trackingNo = scanTrackingNo.value.trim()
   if (!trackingNo) {
-    if (inboundDialog.value || cameraDialog.value) return
+    if (options.silentEmpty || inboundDialog.value || cameraDialog.value) return
     ElMessage.warning('请先扫描或输入包裹单号')
     return
   }
@@ -1109,6 +1152,7 @@ async function openInbound(item: any, options: { autoCamera?: boolean } = {}) {
     forceOccupy: false,
   } as any
   photoPreviewList.value = []
+  inboundPhotoReady.value = false
   scaleConnected.value = false
   scaleStatus.value = '电子秤接口已预留，当前未连接设备'
   await loadFreeSlots()
@@ -1160,6 +1204,7 @@ async function handleInbound(options: { silent?: boolean; refocusScan?: boolean 
         : undefined,
     })
     if (!options.silent) ElMessage.success('入库成功！')
+    inboundPhotoReady.value = false
     inboundDialog.value = false
     await loadList()
     if (options.refocusScan) {
@@ -1329,10 +1374,10 @@ function formatDate(d: string) {
 
 onMounted(() => {
   loadList()
-  window.addEventListener('keydown', handleInboundEnter)
+  window.addEventListener('keyup', handleInboundEnter)
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleInboundEnter)
+  window.removeEventListener('keyup', handleInboundEnter)
   if (scanTimer) clearTimeout(scanTimer)
   closeCamera()
 })

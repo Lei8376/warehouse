@@ -27,6 +27,12 @@ export interface OperationLogPayload {
 export const adminOpsApi = {
   waybillList: (params?: AdminOpsQuery) => request.get('/admin/ops/waybills', { params }),
   packageList: (params?: AdminOpsQuery) => request.get('/admin/ops/packages', { params }),
+  inStockUsers: (params?: AdminOpsQuery) => request.get('/admin/ops/packages/in-stock-users', { params }),
+  userInStockParcels: (userId: number, params?: Pick<AdminOpsQuery, 'keyword' | 'warehouseCode' | 'dateFrom' | 'dateTo'>) =>
+    request.get(`/admin/ops/users/${userId}/in-stock-parcels`, { params }),
+  userAddresses: (userId: number) => request.get(`/admin/ops/users/${userId}/addresses`),
+  createPackOrder: (data: { userId: number; parcelIds: number[]; addressId?: number; routeId?: number; remark?: string }) =>
+    request.post('/admin/ops/pack-orders', data),
   orderList: (params?: AdminOpsQuery) => request.get('/admin/ops/orders', { params }),
   orderBatchDelete: (data: { ids: number[] }) => request.post('/admin/ops/orders/batch-delete', data),
   orderPickDetail: (id: number) => request.get(`/admin/ops/orders/${id}/pick-detail`),

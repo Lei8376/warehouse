@@ -2,6 +2,7 @@ package com.warehouse.module.adminops.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.warehouse.module.adminops.dto.AdminCreatePackageRequest;
+import com.warehouse.module.adminops.dto.AdminCreatePackOrderRequest;
 import com.warehouse.module.adminops.dto.BulkWaybillActionRequest;
 import com.warehouse.module.adminops.dto.InboundPackageRequest;
 import com.warehouse.module.adminops.dto.ManualPickOrderCreateRequest;
@@ -22,8 +23,10 @@ import com.warehouse.module.adminops.dto.PackageTransferRequest;
 import com.warehouse.module.adminops.dto.WarehouseConfigSaveRequest;
 import com.warehouse.module.adminops.entity.WarehouseConfig;
 import com.warehouse.module.adminops.vo.AdminOrderListVO;
+import com.warehouse.module.adminops.vo.AdminPackOrderCreateResultVO;
 import com.warehouse.module.adminops.vo.AdminPackageVO;
 import com.warehouse.module.adminops.vo.AdminWaybillVO;
+import com.warehouse.module.adminops.vo.InStockUserVO;
 import com.warehouse.module.adminops.vo.OrderPackDetailVO;
 import com.warehouse.module.adminops.vo.OrderPickDetailVO;
 import com.warehouse.module.adminops.vo.OrderQuoteDetailVO;
@@ -37,6 +40,14 @@ public interface AdminOpsService {
     IPage<AdminWaybillVO> pageWaybills(Integer current, Integer size, Integer status, String keyword);
 
     IPage<AdminPackageVO> pagePackages(Integer current, Integer size, Integer status, boolean outboundOnly, String keyword, String searchType, LocalDate dateFrom, LocalDate dateTo);
+
+    IPage<InStockUserVO> pageInStockUsers(Integer current, Integer size, String keyword, LocalDate dateFrom, LocalDate dateTo);
+
+    List<AdminPackageVO> listUserInStockParcels(Long userId, String keyword, String warehouseCode, LocalDate dateFrom, LocalDate dateTo);
+
+    AdminPackOrderCreateResultVO createAdminPackOrder(AdminCreatePackOrderRequest request, Long operatorId, String operatorRole);
+
+    List<Map<String, Object>> listUserAddresses(Long userId);
 
     IPage<AdminOrderListVO> pageOrders(Integer current, Integer size, String status, String keyword, Long userId, String customerCode, LocalDate dateFrom, LocalDate dateTo);
     void batchDeleteOrders(List<Long> orderIds, Long operatorId, String operatorRole);

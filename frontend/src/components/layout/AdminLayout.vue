@@ -70,6 +70,10 @@ const navGroups = [
     label: '订单操作',
     items: [
       { to: '/admin/order-list',         icon: 'assignment',      label: '订单管理' },
+      { to: '/admin/order-list?status=PENDING_PICK', icon: 'inventory', label: '待拣货' },
+      { to: '/admin/order-list?status=PENDING_PACK', icon: 'inventory_2', label: '待打包' },
+      { to: '/admin/order-list?status=PENDING_QUOTE', icon: 'request_quote', label: '待报价' },
+      { to: '/admin/order-list?status=PENDING_PAY', icon: 'payments', label: '待支付' },
       { to: '/admin/waybills',           icon: 'inventory_2',     label: '运单管理' },
       { to: '/admin/issues',             icon: 'report_problem',  label: '客户问题件' },
       { to: '/admin/claims',             icon: 'gavel',           label: '服务商索赔' },
@@ -123,8 +127,12 @@ const navGroups = [
   },
 ]
 
-function isActive(path: string) {
-  return route.path === path || route.path.startsWith(path + '/')
+function isActive(to: string) {
+  const [path, query = ''] = to.split('?')
+  if (route.path !== path && !route.path.startsWith(path + '/')) return false
+  const status = new URLSearchParams(query).get('status')
+  if (status) return route.query.status === status
+  return !route.query.status
 }
 
 async function handleLogout() {

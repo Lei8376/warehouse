@@ -25,7 +25,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     // 根据角色跳转不同后台
     if (data.role === 'ADMIN') {
-      router.push('/admin/parcels')
+      router.push('/admin/package-inbound')
     } else if (data.role === 'AGENT') {
       router.push('/agent/dashboard')
     } else {

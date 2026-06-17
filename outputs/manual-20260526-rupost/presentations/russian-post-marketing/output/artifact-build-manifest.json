@@ -1,0 +1,118 @@
+{
+  "output": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\output\\俄罗斯邮局集运营销PPT初稿-蓝色系.pptx",
+  "outputBytes": 60487,
+  "slideCount": 10,
+  "slideSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "previewDir": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue",
+  "previewPaths": [
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-01.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-02.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-03.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-04.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-05.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-06.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-07.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-08.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-09.png",
+    "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\preview-blue\\slide-10.png"
+  ],
+  "layoutDir": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue",
+  "layoutResults": [
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-01.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-02.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-03.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-04.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-05.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-06.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-07.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-08.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-09.layout.json"
+    },
+    {
+      "layoutPath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\layout-blue\\slide-10.layout.json"
+    }
+  ],
+  "contactSheet": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\output\\contact-sheet-blue.png",
+  "slides": [
+    {
+      "index": 1,
+      "requestedSlideNumber": 1,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-01.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 2,
+      "requestedSlideNumber": 2,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-02.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 3,
+      "requestedSlideNumber": 3,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-03.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 4,
+      "requestedSlideNumber": 4,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-04.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 5,
+      "requestedSlideNumber": 5,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-05.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 6,
+      "requestedSlideNumber": 6,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-06.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 7,
+      "requestedSlideNumber": 7,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-07.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 8,
+      "requestedSlideNumber": 8,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-08.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 9,
+      "requestedSlideNumber": 9,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-09.mjs",
+      "exportName": "default"
+    },
+    {
+      "index": 10,
+      "requestedSlideNumber": 10,
+      "modulePath": "C:\\Users\\8376\\Desktop\\warehouse\\outputs\\manual-20260526-rupost\\presentations\\russian-post-marketing\\slides\\slide-10.mjs",
+      "exportName": "default"
+    }
+  ]
+}

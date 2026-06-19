@@ -51,6 +51,22 @@
       </p>
     </div>
 
+    <div v-if="isPendingPackPage" class="bg-surface-container-lowest rounded-2xl p-4 mb-4 shadow-card">
+      <div class="flex gap-3 items-center">
+        <span class="material-symbols-outlined text-orange-500 text-3xl">qr_code_scanner</span>
+        <input
+          v-model="packScanNo"
+          class="input-field h-12 text-base flex-1"
+          placeholder="扫描/输入打包订单号，自动打开打包拍照"
+          @keydown.enter.prevent="openPackByOrderNo"
+        />
+        <button class="h-12 px-6 rounded-xl text-sm font-bold bg-orange-500 text-white hover:bg-orange-600" @click="openPackByOrderNo">扫码打包</button>
+      </div>
+      <p class="mt-2 text-xs text-outline">
+        扫描 PK 打包订单号后会自动打开对应订单，并进入打包拍照流程。
+      </p>
+    </div>
+
     <div class="bg-surface-container-lowest rounded-3xl shadow-card overflow-hidden">
       <table class="data-table w-full">
         <thead>
@@ -89,7 +105,16 @@
             </td>
             <td v-if="isPendingPickPage" class="text-xs min-w-72">
               <div class="space-y-1">
-                <p class="font-semibold">共 {{ orderPackages(item).length || item.packageCount || 0 }} 个小包裹</p>
+                <el-tooltip placement="top" effect="dark">
+                  <template #content>
+                    <div class="space-y-1">
+                      <div v-for="pkg in orderPackages(item)" :key="`tip-${pkg.parcelId || pkg.trackingNo}`">
+                        {{ pkg.trackingNo || '-' }}
+                      </div>
+                    </div>
+                  </template>
+                  <p class="font-semibold cursor-help inline-block">共 {{ orderPackages(item).length || item.packageCount || 0 }} 个小包裹</p>
+                </el-tooltip>
                 <div v-for="pkg in orderPackages(item).slice(0, 5)" :key="pkg.parcelId || pkg.trackingNo" class="flex gap-2 items-center">
                   <span class="font-mono font-bold text-primary">{{ pkg.trackingNo || '-' }}</span>
                   <span class="text-outline">{{ pkg.shelfNo || '-' }}</span>
@@ -153,13 +178,19 @@
       </table>
     </div>
 
-    <OrderPickDialog v-model:visible="pickVisible" :order-id="currentOrderId" :initial-tracking-no="pickInitialTrackingNo" @done="loadList" />
+    <OrderPickDialog
+      v-model:visible="pickVisible"
+      :order-id="currentOrderId"
+      :initial-tracking-no="pickInitialTrackingNo"
+      @done="loadList"
+      @go-pack="openPackFromPick"
+    />
     <OrderPickManageDialog
       v-model:visible="pickManageVisible"
       :order-id="currentOrderId"
       @done="loadList"
     />
-    <OrderPackDialog v-model:visible="packVisible" :order-id="currentOrderId" @done="loadList" />
+    <OrderPackDialog v-model:visible="packVisible" :order-id="currentOrderId" :auto-start="packAutoStart" @done="loadList" />
     <OrderPackManageDialog v-model:visible="packManageVisible" :order-id="currentOrderId" @done="loadList" />
     <OrderQuoteDialog v-model:visible="quoteVisible" :order-id="currentOrderId" @done="loadList" />
     <OrderQuoteManageDialog v-model:visible="quoteManageVisible" :order-id="currentOrderId" @done="loadList" />
@@ -269,11 +300,13 @@ const list = ref<any[]>([])
 const total = ref(0)
 const selectedIds = ref<number[]>([])
 const pickScanNo = ref('')
+const packScanNo = ref('')
 const currentOrderId = ref<number>()
 const pickVisible = ref(false)
 const pickInitialTrackingNo = ref('')
 const pickManageVisible = ref(false)
 const packVisible = ref(false)
+const packAutoStart = ref(false)
 const packManageVisible = ref(false)
 const quoteVisible = ref(false)
 const quoteManageVisible = ref(false)
@@ -313,6 +346,7 @@ const query = ref({
 })
 
 const isPendingPickPage = computed(() => query.value.status === 'PENDING_PICK')
+const isPendingPackPage = computed(() => query.value.status === 'PENDING_PACK')
 const tableColspan = computed(() => isPendingPickPage.value ? 13 : 12)
 
 const tabs = [
@@ -411,7 +445,39 @@ async function openPickByTrackingNo() {
 }
 function openPack(item: any) {
   currentOrderId.value = item.id
+  packAutoStart.value = false
   packVisible.value = true
+}
+function openPackFromPick(orderId: number) {
+  currentOrderId.value = orderId
+  packAutoStart.value = true
+  packVisible.value = true
+}
+async function openPackByOrderNo() {
+  const orderNo = packScanNo.value.trim()
+  if (!orderNo) {
+    ElMessage.warning('请先扫描或输入打包订单号')
+    return
+  }
+  try {
+    const res = await adminOpsApi.orderList({
+      current: 1,
+      size: 10,
+      status: 'PENDING_PACK',
+      keyword: orderNo,
+    })
+    const records = res.data?.records || []
+    const matched = records.find((order: any) => String(order.orderNo || '').trim().toLowerCase() === orderNo.toLowerCase()) || records[0]
+    if (!matched?.id) {
+      ElMessage.warning('未找到该待打包订单')
+      return
+    }
+    currentOrderId.value = matched.id
+    packAutoStart.value = true
+    packVisible.value = true
+  } finally {
+    packScanNo.value = ''
+  }
 }
 function openQuote(item: any) {
   currentOrderId.value = item.id
@@ -611,6 +677,10 @@ function syncStatusFromRoute() {
 watch(() => route.query.status, () => {
   syncStatusFromRoute()
   loadList()
+})
+
+watch(packVisible, (v) => {
+  if (!v) packAutoStart.value = false
 })
 
 onMounted(() => {

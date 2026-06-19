@@ -33,6 +33,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'dict', name: 'AdminDict', component: () => import('@/views/admin/dict/DictView.vue') },
       { path: 'providers', name: 'AdminProviders', component: () => import('@/views/admin/settings/ProvidersView.vue') },
       { path: 'config-center', name: 'AdminConfigCenter', component: () => import('@/views/admin/settings/ConfigCenterView.vue') },
+      { path: 'users', name: 'AdminUsers', component: () => import('@/views/admin/users/UserManageView.vue') },
 
       // 旧地址兼容
       { path: 'parcels', redirect: '/admin/package-inbound' },

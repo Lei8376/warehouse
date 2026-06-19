@@ -140,7 +140,11 @@ import { adminOpsApi } from '@/api/adminOps'
 import FlowImagesDialog from './FlowImagesDialog.vue'
 
 const props = defineProps<{ visible: boolean; orderId?: number; initialTrackingNo?: string }>()
-const emit = defineEmits<{ (e: 'update:visible', v: boolean): void; (e: 'done'): void }>()
+const emit = defineEmits<{
+  (e: 'update:visible', v: boolean): void
+  (e: 'done'): void
+  (e: 'go-pack', orderId: number): void
+}>()
 
 const detail = ref<any>(null)
 const scanTrackingNo = ref('')
@@ -325,6 +329,7 @@ async function pickCurrent() {
   if (remaining === 0) {
     ElMessage.success('本订单全部拣货完成，已进入待打包')
     handleClose()
+    emit('go-pack', props.orderId)
     return
   }
   await nextTick()

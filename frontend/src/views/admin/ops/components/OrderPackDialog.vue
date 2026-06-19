@@ -133,7 +133,7 @@ import { ElMessage } from 'element-plus'
 import { adminOpsApi } from '@/api/adminOps'
 import FlowImagesDialog from './FlowImagesDialog.vue'
 
-const props = defineProps<{ visible: boolean; orderId?: number }>()
+const props = defineProps<{ visible: boolean; orderId?: number; autoStart?: boolean }>()
 const emit = defineEmits<{ (e: 'update:visible', v: boolean): void; (e: 'done'): void }>()
 
 const detail = ref<any>(null)
@@ -159,6 +159,11 @@ watch(() => props.visible, async (v) => {
     packPhotoReady.value = hasAnyBoxImage()
     await nextTick()
     scanInputRef.value?.focus?.()
+    if (props.autoStart && detail.value?.orderNo) {
+      scanOrderNo.value = detail.value.orderNo
+      await nextTick()
+      handlePackScan()
+    }
   }
   if (!v) cleanup()
 })

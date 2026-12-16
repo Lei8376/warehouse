@@ -70,40 +70,39 @@
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-bold text-on-surface-variant mb-1.5">收件人姓名 *</label>
-                <input v-model="form.receiverName" type="text" placeholder="收件人全名"
+                <input v-model.trim="form.receiverName" maxlength="100" type="text"placeholder="收件人全名"
                   class="w-full px-3 py-2.5 bg-surface-container-low border-0 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none text-on-surface text-sm" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-on-surface-variant mb-1.5">联系电话 *</label>
-                <input v-model="form.receiverPhone" type="text" placeholder="当地电话"
+                <input v-model.trim="form.receiverPhone" maxlength="40" type="text"placeholder="当地电话"
                   class="w-full px-3 py-2.5 bg-surface-container-low border-0 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none text-on-surface text-sm" />
               </div>
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs font-bold text-on-surface-variant mb-1.5">目的国代码 * (2位)</label>
-                <input v-model="form.receiverNation" type="text" maxlength="2" placeholder="如 GB"
-                  class="w-full px-3 py-2.5 bg-surface-container-low border-0 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none text-on-surface text-sm uppercase" />
+                <label class="block text-xs font-bold text-on-surface-variant mb-1.5">国家 / 地区 *</label>
+                <CountrySelect v-model="form.receiverNation" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-on-surface-variant mb-1.5">邮编</label>
-                <input v-model="form.receiverPostCode" type="text" placeholder="邮政编码"
+                <input v-model.trim="form.receiverPostCode" maxlength="20" type="text"placeholder="邮政编码"
                   class="w-full px-3 py-2.5 bg-surface-container-low border-0 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none text-on-surface text-sm" />
               </div>
             </div>
             <div>
-              <label class="block text-xs font-bold text-on-surface-variant mb-1.5">省/州 *</label>
-              <input v-model="form.receiverProvince" type="text" placeholder="省或州"
+              <label class="block text-xs font-bold text-on-surface-variant mb-1.5">省/州（按目的地填写）</label>
+              <input v-model.trim="form.receiverProvince" maxlength="100" type="text"placeholder="省或州"
                 class="w-full px-3 py-2.5 bg-surface-container-low border-0 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none text-on-surface text-sm" />
             </div>
             <div>
               <label class="block text-xs font-bold text-on-surface-variant mb-1.5">城市 *</label>
-              <input v-model="form.receiverCity" type="text" placeholder="城市"
+              <input v-model.trim="form.receiverCity" maxlength="100" type="text"placeholder="城市"
                 class="w-full px-3 py-2.5 bg-surface-container-low border-0 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none text-on-surface text-sm" />
             </div>
             <div>
               <label class="block text-xs font-bold text-on-surface-variant mb-1.5">详细地址 *</label>
-              <input v-model="form.receiverAddress" type="text" placeholder="街道门牌号"
+              <input v-model.trim="form.receiverAddress" maxlength="200" type="text"placeholder="街道门牌号"
                 class="w-full px-3 py-2.5 bg-surface-container-low border-0 rounded-xl focus:ring-2 focus:ring-primary/20 outline-none text-on-surface text-sm" />
             </div>
             <label class="flex items-center gap-2 cursor-pointer">
@@ -131,14 +130,15 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { addressApi } from '@/api/address'
+import CountrySelect from '@/components/CountrySelect.vue'
+import { addressApi, recipientPhone, validateAddress } from '@/api/address'
 
 const loading = ref(false)
 const saving = ref(false)
 const formVisible = ref(false)
 const list = ref<any[]>([])
 
-const defaultForm = () => ({ id: null, receiverName: '', receiverPhone: '', receiverNation: '', receiverProvince: '', receiverCity: '', receiverAddress: '', receiverPostCode: '', receiverPassport: '', isDefault: false })
+const defaultForm = () => ({ id: null, receiverName: '', receiverPhone: '', receiverNation: '', receiverProvince: '', receiverCity: '', receiverDistrict: '', receiverAddress: '', receiverPostCode: '', receiverPassport: '', isDefault: false })
 const form = ref(defaultForm())
 
 async function loadList() {
@@ -157,25 +157,21 @@ function openForm(addr?: any) {
 }
 
 async function saveAddr() {
-  if (
-    !form.value.receiverName ||
-    !form.value.receiverPhone ||
-    !form.value.receiverNation ||
-    !form.value.receiverProvince ||
-    !form.value.receiverCity ||
-    !form.value.receiverAddress
-  ) {
-    ElMessage.warning('请完整填写必填项（姓名、电话、国家、省/州、城市、详细地址）')
+  if (saving.value) return
+  const error = validateAddress(form.value)
+  if (error) {
+    ElMessage.warning(error)
     return
   }
   saving.value = true
   try {
     const payload = {
       receiverName: form.value.receiverName,
-      receiverPhone: form.value.receiverPhone,
-      receiverNation: form.value.receiverNation,
+      receiverPhone: recipientPhone(form.value.receiverPhone),
+      receiverNation: form.value.receiverNation.trim().toUpperCase(),
       receiverProvince: form.value.receiverProvince,
       receiverCity: form.value.receiverCity,
+      receiverDistrict: form.value.receiverDistrict,
       receiverAddress: form.value.receiverAddress,
       receiverPostCode: form.value.receiverPostCode,
       receiverPassport: form.value.receiverPassport || undefined,

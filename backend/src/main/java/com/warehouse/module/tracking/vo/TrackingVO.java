@@ -1,5 +1,6 @@
 package com.warehouse.module.tracking.vo;
 
+import com.warehouse.module.shipment.vo.ShipmentBoxTracking;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -21,6 +22,8 @@ public class TrackingVO {
 
     @Schema(description = "国际运单号")
     private String internationalNo;
+    private List<ShipmentBoxTracking> shippingBoxes;
+    private String carrier;
 
     @Schema(description = "最新轨迹同步时间")
     private LocalDateTime trackSyncedAt;

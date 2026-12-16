@@ -10,10 +10,16 @@ import java.time.LocalDateTime;
 @TableName("shipment")
 public class Shipment {
 
+    public static final int PREPARED = 0;
+    public static final int DISPATCHED = 1;
+
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long orderId;
     private String internationalNo;
+    private String providerWaybillNo;
+    private String channelWaybillNo;
+    private String huomcWaybillNo;
     private String carrier;
     private LocalDateTime shipTime;
     private LocalDate estimatedArrival;

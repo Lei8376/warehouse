@@ -14,25 +14,27 @@
       </div>
 
       <!-- Nav -->
-      <nav class="flex-1 space-y-0.5 overflow-y-auto">
+      <nav aria-label="用户导航" class="flex-1 space-y-0.5 overflow-y-auto">
         <button v-for="item in navItems" :key="item.to"
           @click="router.push(item.to)"
           :class="['nav-item w-full', isActive(item.to) ? 'active' : '']">
           <span class="material-symbols-outlined text-xl">{{ item.icon }}</span>
           <span>{{ item.label }}</span>
+          <span v-if="item.to === '/user/notifications' && unread > 0" class="ml-auto text-sm font-bold text-primary">{{ unread }}</span>
         </button>
       </nav>
 
       <!-- Bottom -->
       <div class="pt-4 border-t border-outline-variant/20 space-y-0.5">
-        <div class="nav-item">
+        <RouterLink to="/user/account" aria-label="个人设置" :class="['nav-item', { active: isActive('/user/account') }]">
           <span class="material-symbols-outlined text-xl">person_outline</span>
           <div class="flex-1 min-w-0">
-            <p class="text-sm font-bold text-on-surface truncate">{{ authStore.userInfo?.username || '用户' }}</p>
+            <p class="text-sm font-bold text-on-surface truncate">{{ authStore.userInfo?.realName || authStore.userInfo?.username || '用户' }}</p>
             <p class="text-[10px] text-outline">普通用户</p>
           </div>
-        </div>
-        <button @click="handleLogout" class="nav-item w-full hover:text-error hover:bg-error-container/20">
+          <span class="material-symbols-outlined text-sm" aria-hidden="true">chevron_right</span>
+        </RouterLink>
+        <button @click="authStore.logout" class="nav-item w-full hover:text-error hover:bg-error-container/20">
           <span class="material-symbols-outlined text-xl">logout</span>
           <span>退出登录</span>
         </button>
@@ -41,10 +43,13 @@
 
     <!-- Content -->
     <main class="md:ml-64 flex-1 min-h-screen pb-20 md:pb-0">
+      <header class="flex justify-end border-b border-outline-variant/20 bg-surface-container-lowest px-4 py-2 md:hidden">
+        <RouterLink to="/user/account" class="text-sm font-semibold text-primary">个人设置</RouterLink>
+      </header>
       <router-view />
     </main>
     <nav class="md:hidden fixed bottom-0 inset-x-0 bg-surface-container-lowest border-t border-outline-variant/20 z-40">
-      <div class="grid grid-cols-4">
+      <div class="grid grid-cols-5">
         <button
           v-for="item in mobileNavItems"
           :key="item.to"
@@ -53,7 +58,7 @@
           :class="isActive(item.to) ? 'text-primary' : 'text-on-surface-variant'"
         >
           <span class="material-symbols-outlined text-xl">{{ item.icon }}</span>
-          <span>{{ item.label }}</span>
+          <span>{{ item.label }}<template v-if="item.to === '/user/notifications' && unread > 0"> · {{ unread }}</template></span>
         </button>
       </div>
     </nav>
@@ -61,36 +66,58 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { notificationsApi } from '@/api/notifications'
 import { useAuthStore } from '@/store/auth'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const unread = ref(0)
+let refreshTimer: number | undefined
+
+async function loadUnread() {
+  try {
+    unread.value = (await notificationsApi.unread()).data ?? 0
+  } catch {
+    // Leave the last confirmed count visible.
+  }
+}
+
+onMounted(() => {
+  void loadUnread()
+  refreshTimer = window.setInterval(loadUnread, 45_000)
+  window.addEventListener('quote-notices-changed', loadUnread)
+})
+
+onBeforeUnmount(() => {
+  window.clearInterval(refreshTimer)
+  window.removeEventListener('quote-notices-changed', loadUnread)
+})
 
 const navItems = [
   { to: '/user/home',      icon: 'home',           label: '首页' },
-  { to: '/user/orders',    icon: 'shopping_bag',   label: '我的订单' },
+  { to: '/user/orders',    icon: 'shopping_bag',   label: '集运订单' },
+  { to: '/user/notifications', icon: 'notifications', label: '消息' },
   { to: '/user/forecast',  icon: 'inventory_2',    label: '包裹预报' },
   { to: '/user/parcels',   icon: 'inventory',      label: '我的包裹' },
   { to: '/user/freight',   icon: 'calculate',      label: '运费试算' },
-  { to: '/user/address',   icon: 'location_on',    label: '收货地址' },
+  { to: '/user/address',   icon: 'location_on',    label: '地址簿' },
   { to: '/user/tracking',  icon: 'local_shipping', label: '物流查询' },
   { to: '/user/abnormal',  icon: 'report_problem', label: '异常件' },
 ]
 const mobileNavItems = [
   { to: '/user/home', icon: 'home', label: '首页' },
-  { to: '/user/forecast', icon: 'add_box', label: '寄件/预报' },
+  { to: '/user/forecast', icon: 'add_box', label: '包裹预报' },
   { to: '/user/parcels', icon: 'inventory', label: '包裹' },
-  { to: '/user/orders', icon: 'person', label: '我的' },
+  { to: '/user/orders', icon: 'shopping_bag', label: '订单' },
+  { to: '/user/notifications', icon: 'notifications', label: '消息' },
 ]
 
 function isActive(path: string) {
   return route.path === path || route.path.startsWith(path + '/')
+    || (path === '/user/parcels' && route.path === '/user/pack/apply')
 }
 
-async function handleLogout() {
-  authStore.logout()
-  router.push('/login')
-}
 </script>

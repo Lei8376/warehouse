@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -55,7 +56,7 @@ public class FreightController {
 
     private HuoMcOrderRequest buildTrialRequest(FreightTrialDTO dto) {
         HuoMcOrderRequest.ConsigneeInfo consignee = HuoMcOrderRequest.ConsigneeInfo.builder()
-                .consigneeCountryCode(dto.getCountryCode())
+                .consigneeCountryCode(dto.getCountryCode().trim().toUpperCase(java.util.Locale.ROOT))
                 .consigneeProvince(dto.getProvince())
                 .consigneeCity(dto.getCity())
                 .consigneePostCode(dto.getPostCode())
@@ -65,24 +66,24 @@ public class FreightController {
 
         HuoMcOrderRequest.BoxInvoice box = HuoMcOrderRequest.BoxInvoice.builder()
                 .boxNo("TRIAL-001")
-                .weight(dto.getWeightKg())
+                .grossWeight(dto.getWeightKg())
                 .length(dto.getLengthCm())
                 .width(dto.getWidthCm())
                 .height(dto.getHeightCm())
-                .quantity(1)
+                .quantity(BigDecimal.ONE)
                 .isBattery(Boolean.TRUE.equals(dto.getHasBattery()))
                 .isMagnet(Boolean.TRUE.equals(dto.getHasMagnet()))
                 .isLiquid(Boolean.TRUE.equals(dto.getHasLiquid()))
                 .isPowder(Boolean.TRUE.equals(dto.getHasPowder()))
                 .cnName("试算商品")
                 .enName("Trial Goods")
-                .unitPrice(1.0)
-                .toTalPrice(1.0)
+                .unitPrice(BigDecimal.ONE)
+                .toTalPrice(BigDecimal.ONE)
                 .build();
 
         return HuoMcOrderRequest.builder()
                 .productCode(dto.getProductCode())
-                .shipperHawbCode("TRIAL-" + System.currentTimeMillis())
+                .cargoTypeCode("WPX")
                 .invoiceCurrencyCode("USD")
                 .consigneeInfo(consignee)
                 .boxInvoiceList(List.of(box))

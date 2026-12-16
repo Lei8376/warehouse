@@ -9,6 +9,7 @@ import com.warehouse.common.ErrorCode;
 import com.warehouse.integration.chinapost.ChinaPostApiService;
 import com.warehouse.integration.chinapost.ChinaPostOrderRequest;
 import com.warehouse.integration.provider.LogisticsProvider;
+import com.warehouse.integration.provider.HuoMcLogisticsProvider;
 import com.warehouse.integration.provider.LogisticsProviderFactory;
 import com.warehouse.integration.provider.ShipmentResult;
 import com.warehouse.module.agent.entity.Agent;
@@ -20,6 +21,8 @@ import com.warehouse.module.channel.mapper.AgentPriceRuleMapper;
 import com.warehouse.module.channel.mapper.ChannelPriceRuleMapper;
 import com.warehouse.module.channel.mapper.LogisticsChannelMapper;
 import com.warehouse.module.order.entity.PackOrder;
+import com.warehouse.module.order.entity.PackOrderBox;
+import com.warehouse.module.order.mapper.PackOrderBoxMapper;
 import com.warehouse.module.order.entity.PackOrderItem;
 import com.warehouse.module.order.mapper.PackOrderItemMapper;
 import com.warehouse.module.order.mapper.PackOrderMapper;
@@ -42,6 +45,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -49,6 +53,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Objects;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -60,11 +66,14 @@ public class WmsServiceImpl implements WmsService {
     private static final BigDecimal VALUE_ADDED_REINFORCE_FEE = new BigDecimal("3.00");
     private static final BigDecimal VALUE_ADDED_REMOVE_PACKAGE_FEE = new BigDecimal("1.00");
 
+    private final org.springframework.jdbc.core.JdbcTemplate historyJdbc;
     private final ParcelMapper parcelMapper;
     private final ParcelItemMapper parcelItemMapper;
     private final SysUserMapper sysUserMapper;
     private final AgentMapper agentMapper;
     private final PackOrderMapper packOrderMapper;
+    private final PackOrderBoxMapper packOrderBoxMapper;
+    private final HuoMcLogisticsProvider huoMcProvider;
     private final PackOrderItemMapper packOrderItemMapper;
     private final ShipmentMapper shipmentMapper;
     private final LogisticsChannelMapper channelMapper;
@@ -91,19 +100,12 @@ public class WmsServiceImpl implements WmsService {
             throw new BusinessException(ErrorCode.PARCEL_STATUS_ERROR);
         }
 
-        boolean isAbnormal = Boolean.TRUE.equals(request.getIsAbnormal());
-
-        // 更新包裹状态为已入库，记录货架位
+        if (!Boolean.TRUE.equals(request.getIsAbnormal())) {
+            throw new BusinessException("请从扫码入库页面完成称重和拍照后入库");
+        }
         LambdaUpdateWrapper<Parcel> update = new LambdaUpdateWrapper<Parcel>()
                 .eq(Parcel::getId, parcel.getId())
-                .set(Parcel::getStatus, isAbnormal ? Parcel.Status.PENDING_IN : Parcel.Status.IN_STOCK)
-                .set(Parcel::getShelfNo, request.getShelfNo())
-                .set(request.getWarehouseCode() != null, Parcel::getWarehouseCode, request.getWarehouseCode())
-                .set(Parcel::getInTime, LocalDateTime.now())
-                .set(Parcel::getInOperator, operatorId)
-                .set(request.getReceiveWeight() != null, Parcel::getReceiveWeight, request.getReceiveWeight())
-                .set(request.getInternalRemark() != null, Parcel::getInternalRemark, request.getInternalRemark())
-                .set(Parcel::getIsAbnormal, isAbnormal ? 1 : 0)
+                .set(Parcel::getIsAbnormal, 1)
                 .set(Parcel::getAbnormalType, request.getAbnormalType())
                 .set(Parcel::getAbnormalRemark, request.getAbnormalRemark());
         parcelMapper.update(null, update);
@@ -122,10 +124,10 @@ public class WmsServiceImpl implements WmsService {
                 .goodsName(parcel.getGoodsName())
                 .declaredValue(parcel.getDeclaredValue())
                 .customerCode(parcel.getCustomerCode())
-                .shelfNo(request.getShelfNo())
-                .inTime(LocalDateTime.now())
-                .isAbnormal(isAbnormal)
-                .message(isAbnormal ? "包裹已标记为异常件" : "包裹入库成功")
+                .shelfNo(parcel.getShelfNo())
+                .inTime(parcel.getInTime())
+                .isAbnormal(true)
+                .message("包裹已标记为异常件")
                 .build();
     }
 
@@ -227,27 +229,67 @@ public class WmsServiceImpl implements WmsService {
 
     /**
      * 分配国际干线单号，完成发货出库
-     * 若渠道配置了中国邮政对接，则自动调用邮政接口获取运单号和面单PDF
+     * 使用选定渠道获取运单与面单，等待实物扫码出库
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void assignShipment(AssignShipmentRequest request, Long operatorId) {
-        PackOrder order = packOrderMapper.selectById(request.getOrderId());
+        PackOrder order = packOrderMapper.selectOne(new LambdaQueryWrapper<PackOrder>()
+                .eq(PackOrder::getId, request.getOrderId())
+                .last("FOR UPDATE"));
         if (order == null) {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
-        if (order.getStatus() != PackOrder.Status.PACKING) {
-            throw new BusinessException(ErrorCode.ORDER_STATUS_ERROR);
-        }
+        if (operatorId == null && !Boolean.TRUE.equals(order.getBookingPending())) return;
+        boolean readyToShip = order.getStatus() == PackOrder.Status.PENDING_SHIP
+                && Integer.valueOf(PackOrder.PayStatus.PAID).equals(order.getPayStatus());
+        if (!readyToShip) throw new BusinessException(ErrorCode.ORDER_STATUS_ERROR);
 
-        LogisticsChannel channel = channelMapper.selectById(order.getChannelId());
+        Shipment existing = shipmentMapper.lockLatestByOrderId(order.getId());
+        LogisticsChannel channel = order.getChannelId() == null ? null : channelMapper.selectById(order.getChannelId());
+        if (channel == null || !Integer.valueOf(1).equals(channel.getStatus())) {
+            throw new BusinessException("订单的发货渠道不存在或已停用，请核对渠道");
+        }
+        List<PackOrderBox> boxes = shipmentBoxes(order.getId());
+        if (boxes.isEmpty() || !Integer.valueOf(boxes.size()).equals(order.getBoxCount())) {
+            throw new BusinessException("请核对订单的成品箱打包记录");
+        }
+        if (order.getHuomcShipmentDetails() != null && !LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType())) {
+            throw new BusinessException("客户确认的货满舱渠道配置已变更，请恢复渠道配置后重试");
+        }
+        if (LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType())) {
+            syncHuomcBooking(order, channel, boxes, existing, request, operatorId);
+            if (Boolean.TRUE.equals(order.getBookingPending())) {
+                packOrderMapper.update(null, new LambdaUpdateWrapper<PackOrder>()
+                        .eq(PackOrder::getId, order.getId()).set(PackOrder::getBookingPending, false));
+            }
+            return;
+        }
+        if (request.isRefreshOnly()) throw new BusinessException("当前渠道不支持自动补查");
+        if (existing != null) return;
+        if (boxes.size() > 1) {
+            if (!LogisticsChannel.ProviderType.MANUAL.equals(channel.getProviderType())) {
+                throw new BusinessException("当前渠道暂不支持多箱取号");
+            }
+            prepareManualBoxes(order, channel, boxes, request, operatorId);
+            return;
+        }
+        LocalDate estimatedArrival = null;
+        if (request.getEstimatedArrival() != null && !request.getEstimatedArrival().isBlank()) {
+            try {
+                estimatedArrival = LocalDate.parse(request.getEstimatedArrival());
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new BusinessException("预计到达日期格式不正确");
+            }
+        }
         String internationalNo = request.getInternationalNo();
         String labelUrl = request.getLabelUrl();
         String labelBase64 = null;
         String shipperHawbCode = null;
 
         // 自动对接：根据渠道 providerType 选择供应商，支持货满舱/中邮/未来自研等
-        if (channel != null && channel.getProviderType() != null
+        if ((internationalNo == null || internationalNo.isBlank())
+                && channel != null && channel.getProviderType() != null
                 && !LogisticsChannel.ProviderType.MANUAL.equals(channel.getProviderType())) {
 
             // 优先使用可插拔工厂（支持 HUOMC 等新供应商）
@@ -264,7 +306,7 @@ public class WmsServiceImpl implements WmsService {
                             .collect(Collectors.toList());
 
                     ShipmentResult result = provider.submitShipment(order, channel, parcels, items);
-                    internationalNo = result.getChannelWaybillNo() != null
+                    internationalNo = result.getChannelWaybillNo() != null && !result.getChannelWaybillNo().isBlank()
                             ? result.getChannelWaybillNo() : result.getProviderWaybillNo();
                     labelUrl = result.getLabelUrl() != null ? result.getLabelUrl() : labelUrl;
                     labelBase64 = result.getLabelBase64();
@@ -275,6 +317,10 @@ public class WmsServiceImpl implements WmsService {
                     log.info("[{}] 自动下单成功，运单号：{}，面单URL：{}",
                             channel.getProviderType(), internationalNo, labelUrl);
                 } catch (Exception e) {
+                    if (LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType())) {
+                        if (e instanceof BusinessException businessError) throw businessError;
+                        throw new BusinessException("货满舱建单未确认。再次操作前请按集运订单号核对货满舱记录");
+                    }
                     log.error("[{}] 自动下单失败，降级为手工录入: {}", channel.getProviderType(), e.getMessage());
                     if (internationalNo == null) {
                         internationalNo = request.getInternationalNo();
@@ -299,51 +345,232 @@ public class WmsServiceImpl implements WmsService {
             }
         }
 
+        if (internationalNo == null || internationalNo.isBlank()) {
+            if (channel != null && LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType())) {
+                throw new BusinessException("货满舱可能已建单但尚未返回运单号。请先用集运订单号查询货满舱记录，勿重复下单");
+            }
+            throw new BusinessException("未取得国际运单号，请查询服务商运单或录入已获取的运单号");
+        }
+
         // 创建发货记录
         Shipment shipment = new Shipment();
         shipment.setOrderId(order.getId());
         shipment.setInternationalNo(internationalNo);
         shipment.setCarrier(request.getCarrier() != null ? request.getCarrier()
                 : (channel != null ? channel.getName() : null));
-        shipment.setShipTime(LocalDateTime.now());
         shipment.setTrackingUrl(request.getTrackingUrl());
         shipment.setLabelUrl(labelUrl);
         shipment.setLabelBase64(labelBase64);
         shipment.setShipperHawbCode(shipperHawbCode);
         shipment.setCustomsDocUrl(request.getCustomsDocUrl());
-        shipment.setStatus(1);
+        shipment.setStatus(Shipment.PREPARED);
         shipment.setOperatorId(operatorId);
-        if (request.getEstimatedArrival() != null && !request.getEstimatedArrival().isBlank()) {
-            shipment.setEstimatedArrival(LocalDate.parse(request.getEstimatedArrival()));
+        shipment.setEstimatedArrival(estimatedArrival);
+        shipmentMapper.insert(shipment);
+        recordWaybill(order, operatorId);
+    }
+
+    private List<PackOrderBox> shipmentBoxes(Long orderId) {
+        return packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>()
+                .eq(PackOrderBox::getOrderId, orderId).orderByAsc(PackOrderBox::getId));
+    }
+
+    private void syncHuomcBooking(PackOrder order, LogisticsChannel channel, List<PackOrderBox> boxes,
+                                  Shipment existing, AssignShipmentRequest request, Long operatorId) {
+        if (StringUtils.hasText(request.getInternationalNo()) || request.getBoxTrackingNos() != null) {
+            throw new BusinessException("货满舱运单请用集运订单号补查，避免混用外部单号");
+        }
+        ShipmentResult result;
+        try {
+            result = existing != null || request.isRefreshOnly()
+                    ? huoMcProvider.refreshShipment(order.getOrderNo(), true)
+                    : huoMcProvider.submitShipment(order, channel, List.of(), List.of());
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new BusinessException("货满舱操作未确认，请按集运订单号补查并核对服务商记录");
+        }
+
+        boolean hadNumber = existing != null && hasWaybill(existing);
+        Shipment shipment = existing != null ? existing : newPreparedShipment(order, channel, operatorId);
+        shipment.setShipperHawbCode(order.getOrderNo());
+        if (StringUtils.hasText(result.getProviderWaybillNo())) shipment.setProviderWaybillNo(result.getProviderWaybillNo());
+        if (StringUtils.hasText(result.getChannelWaybillNo())) shipment.setChannelWaybillNo(result.getChannelWaybillNo());
+        if (StringUtils.hasText(result.getHuomcWaybillNo())) shipment.setHuomcWaybillNo(result.getHuomcWaybillNo());
+        if (isLabelUrl(result.getLabelUrl())) shipment.setLabelUrl(result.getLabelUrl());
+        for (PackOrderBox box : boxes) {
+            var remote = result.getBoxes().stream().filter(value -> box.getBoxNo().equals(value.boxNo())).findFirst();
+            String trackNo = remote.map(ShipmentResult.BoxShipping::trackNo).orElse(null);
+            if (StringUtils.hasText(trackNo)) box.setCarrierTrackNo(trackNo);
+            if (!StringUtils.hasText(box.getCarrierTrackNo()) && boxes.size() == 1
+                    && StringUtils.hasText(shipment.getChannelWaybillNo())) {
+                box.setCarrierTrackNo(shipment.getChannelWaybillNo());
+            }
+            remote.map(ShipmentResult.BoxShipping::labelUrl).filter(WmsServiceImpl::isLabelUrl).ifPresent(box::setCarrierLabelUrl);
+            packOrderBoxMapper.updateById(box);
+        }
+        if (boxes.size() == 1) shipment.setInternationalNo(boxes.getFirst().getCarrierTrackNo());
+        else shipment.setInternationalNo(shipment.getChannelWaybillNo());
+        if (existing == null) shipmentMapper.insert(shipment);
+        else shipmentMapper.updateById(shipment);
+        if (!hadNumber && hasWaybill(shipment)) recordWaybill(order, operatorId);
+    }
+
+    private boolean hasWaybill(Shipment shipment) {
+        return StringUtils.hasText(shipment.getInternationalNo()) || StringUtils.hasText(shipment.getChannelWaybillNo())
+                || StringUtils.hasText(shipment.getProviderWaybillNo()) || StringUtils.hasText(shipment.getHuomcWaybillNo());
+    }
+
+    private void recordWaybill(PackOrder order, Long operatorId) {
+        historyJdbc.update("""
+                INSERT INTO order_logs (order_id, order_no, operation_type, description, operator_id, operator_role, created_at)
+                VALUES (?, ?, 'WAYBILL_READY', '运单生成', ?, 'STAFF', CURRENT_TIMESTAMP)
+                """, order.getId(), order.getOrderNo(), operatorId);
+    }
+
+    private Shipment newPreparedShipment(PackOrder order, LogisticsChannel channel, Long operatorId) {
+        Shipment shipment = new Shipment();
+        shipment.setOrderId(order.getId());
+        shipment.setCarrier(channel.getName());
+        shipment.setOperatorId(operatorId);
+        shipment.setStatus(Shipment.PREPARED);
+        return shipment;
+    }
+
+    private void prepareManualBoxes(PackOrder order, LogisticsChannel channel, List<PackOrderBox> boxes,
+                                    AssignShipmentRequest request, Long operatorId) {
+        Map<String, String> trackingNos = request.getBoxTrackingNos();
+        if (trackingNos == null || trackingNos.size() != boxes.size()
+                || boxes.stream().anyMatch(box -> !StringUtils.hasText(trackingNos.get(box.getBoxNo())))) {
+            throw new BusinessException("请逐箱录入承运商运单号");
+        }
+        if (trackingNos.values().stream().map(String::strip).distinct().count() != boxes.size()) {
+            throw new BusinessException("每箱须使用独立的承运商运单号");
+        }
+        for (PackOrderBox box : boxes) {
+            box.setCarrierTrackNo(trackingNos.get(box.getBoxNo()).strip());
+            packOrderBoxMapper.updateById(box);
+        }
+        Shipment shipment = newPreparedShipment(order, channel, operatorId);
+        if (StringUtils.hasText(request.getCarrier())) shipment.setCarrier(request.getCarrier());
+        if (StringUtils.hasText(request.getEstimatedArrival())) {
+            try {
+                shipment.setEstimatedArrival(LocalDate.parse(request.getEstimatedArrival()));
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new BusinessException("预计到达日期格式不正确");
+            }
         }
         shipmentMapper.insert(shipment);
+        recordWaybill(order, operatorId);
+    }
 
-        // 更新订单状态为已发货
-        packOrderMapper.update(null, new LambdaUpdateWrapper<PackOrder>()
-                .eq(PackOrder::getId, order.getId())
-                .set(PackOrder::getStatus, PackOrder.Status.SHIPPED)
-                .set(PackOrder::getPackTime, LocalDateTime.now()));
+    public static boolean isLabelUrl(String value) {
+        if (!StringUtils.hasText(value)) return false;
+        try {
+            java.net.URI uri = java.net.URI.create(value);
+            return uri.getHost() != null && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
 
-        // 更新包裹状态为已发货
-        List<Long> parcelIds = packOrderItemMapper.findParcelIdsByOrderId(order.getId());
-        if (!parcelIds.isEmpty()) {
-            parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
-                    .in(Parcel::getId, parcelIds)
-                    .set(Parcel::getStatus, Parcel.Status.SHIPPED)
-                    .set(Parcel::getShipWeight, order.getActualWeight())
-                    .set(Parcel::getChargeableWeight, order.getBillingWeight())
-                    .set(Parcel::getProviderWaybillNo, internationalNo)
-                    .set(Parcel::getChannelWaybillNo, internationalNo)
-                    .set(Parcel::getTransportMode, channel != null ? channel.getTransferType() : null)
-                    .set(Parcel::getServiceChannel, channel != null ? channel.getName() : null)
-                    .set(Parcel::getReceivableAmount, order.getTotalAmount())
-                    .set(Parcel::getPayableAmount, order.getBaseFreight())
-                    .set(Parcel::getProfitAmount, order.getTotalAmount() != null && order.getBaseFreight() != null
-                            ? order.getTotalAmount().subtract(order.getBaseFreight()) : null)
-                    .set(Parcel::getSignTime, LocalDateTime.now()));
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ShipScanResult scanShipment(String trackingNo, Long operatorId) {
+        String code = trackingNo.strip();
+        Parcel parcel = parcelMapper.findByTrackingNo(code);
+        List<Long> orders = parcel == null ? List.of() : packOrderItemMapper.findShippingOrderIds(parcel.getId());
+        List<PackOrderBox> matchingBoxes = packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>()
+                .eq(PackOrderBox::getBoxNo, code));
+        if (!matchingBoxes.isEmpty() && !orders.isEmpty()) throw new BusinessException("单号同时匹配成品箱和小包裹，请核对");
+        if (orders.isEmpty()) orders = matchingBoxes.stream().map(PackOrderBox::getOrderId).distinct().toList();
+        if (orders.size() != 1) throw new BusinessException("该单号没有唯一对应的待发货或已发货订单");
+
+        PackOrder order = packOrderMapper.selectOne(new LambdaQueryWrapper<PackOrder>()
+                .eq(PackOrder::getId, orders.getFirst()).last("FOR UPDATE"));
+        if (order == null) throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
+        Shipment shipment = shipmentMapper.lockLatestByOrderId(order.getId());
+        if (shipment == null) throw new BusinessException("请先获取承运商运单号，再扫码出库");
+        List<PackOrderBox> boxes = shipmentBoxes(order.getId());
+        List<PackOrderItem> items = packOrderItemMapper.selectList(new LambdaQueryWrapper<PackOrderItem>()
+                .eq(PackOrderItem::getOrderId, order.getId()));
+        PackOrderBox box = resolveScannedBox(code, parcel, items, boxes, matchingBoxes.isEmpty());
+        String internationalNo = box.getCarrierTrackNo();
+        if (!StringUtils.hasText(internationalNo) && boxes.size() == 1) internationalNo = shipment.getInternationalNo();
+        boolean orderShipped = order.getStatus() == PackOrder.Status.SHIPPED || order.getStatus() == PackOrder.Status.COMPLETED;
+        if (orderShipped || box.getDispatchedAt() != null) {
+            return new ShipScanResult(order.getOrderNo(), internationalNo, true, box.getBoxNo(), orderShipped);
+        }
+        if (order.getStatus() != PackOrder.Status.PENDING_SHIP || !Integer.valueOf(PackOrder.PayStatus.PAID).equals(order.getPayStatus())
+                || !Integer.valueOf(Shipment.PREPARED).equals(shipment.getStatus())) {
+            throw new BusinessException("订单尚未确认收款或当前状态不能发货");
+        }
+        if (!StringUtils.hasText(internationalNo)) throw new BusinessException("该箱尚未取得承运商运单号");
+        LogisticsChannel channel = order.getChannelId() == null ? null : channelMapper.selectById(order.getChannelId());
+        boolean huomc = order.getCustomerShippingDeclaration() != null
+                || channel != null && LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType());
+        if (huomc && !isLabelUrl(shipment.getLabelUrl()) && !isLabelUrl(box.getCarrierLabelUrl())) {
+            throw new BusinessException("该箱尚未取得正式面单，请补查并贴好面单后再出库");
         }
 
-        log.info("订单 {} 发货完成，国际运单号：{}", order.getOrderNo(), internationalNo);
+        List<Long> parcelIds = items.stream()
+                .filter(item -> box.getId().equals(item.getPackedBoxId()) || boxes.size() == 1 && item.getPackedBoxId() == null)
+                .map(PackOrderItem::getParcelId).toList();
+        if (parcelIds.isEmpty()) throw new BusinessException("该箱没有关联的小包裹");
+        LocalDateTime now = LocalDateTime.now();
+        box.setDispatchedAt(now);
+        packOrderBoxMapper.updateById(box);
+        parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
+                .in(Parcel::getId, parcelIds)
+                .set(Parcel::getStatus, Parcel.Status.SHIPPED)
+                .set(Parcel::getShipWeight, boxes.size() == 1 ? order.getActualWeight() : box.getSealedWeight())
+                .set(Parcel::getChargeableWeight, boxes.size() == 1 ? order.getBillingWeight() : box.getBillingWeight())
+                .set(Parcel::getProviderWaybillNo, huomc ? shipment.getProviderWaybillNo() : internationalNo)
+                .set(Parcel::getChannelWaybillNo, huomc ? shipment.getChannelWaybillNo() : internationalNo)
+                .set(Parcel::getTransportMode, channel != null ? channel.getTransferType() : null)
+                .set(Parcel::getServiceChannel, channel != null ? channel.getName() : null)
+                .set(boxes.size() == 1, Parcel::getReceivableAmount, order.getTotalAmount())
+                .set(boxes.size() == 1, Parcel::getPayableAmount, order.getBaseFreight())
+                .set(boxes.size() == 1, Parcel::getProfitAmount,
+                        order.getTotalAmount() != null && order.getBaseFreight() != null
+                                ? order.getTotalAmount().subtract(order.getBaseFreight()) : null));
+
+        String message = "扫码出库 · " + box.getBoxNo() + " · " + internationalNo;
+        historyJdbc.update("""
+                INSERT INTO package_logs (parcel_id, tracking_no, operation_type, description, operator_id, operator_role, created_at)
+                SELECT p.id, p.tracking_no, 'BOX_DISPATCH', ?, ?, 'STAFF', ?
+                FROM parcel p JOIN pack_order_item i ON i.parcel_id=p.id
+                WHERE i.order_id=? AND (i.packed_box_id=? OR (?=1 AND i.packed_box_id IS NULL))
+                """, message, operatorId, now, order.getId(), box.getId(), boxes.size());
+        historyJdbc.update("""
+                INSERT INTO order_logs (order_id, order_no, operation_type, description, operator_id, operator_role, created_at)
+                VALUES (?, ?, 'BOX_DISPATCH', ?, ?, 'STAFF', ?)
+                """, order.getId(), order.getOrderNo(), message, operatorId, now);
+        orderShipped = boxes.stream().allMatch(item -> item.getDispatchedAt() != null);
+        if (orderShipped) {
+            shipment.setStatus(Shipment.DISPATCHED);
+            shipment.setShipTime(now);
+            shipment.setOperatorId(operatorId);
+            shipmentMapper.updateById(shipment);
+            packOrderMapper.update(null, new LambdaUpdateWrapper<PackOrder>()
+                    .eq(PackOrder::getId, order.getId())
+                    .set(PackOrder::getStatus, PackOrder.Status.SHIPPED)
+                    .set(PackOrder::getShipTime, now));
+        }
+        return new ShipScanResult(order.getOrderNo(), internationalNo, false, box.getBoxNo(), orderShipped);
+    }
+
+    private PackOrderBox resolveScannedBox(String code, Parcel parcel, List<PackOrderItem> items,
+                                          List<PackOrderBox> boxes, boolean byParcel) {
+        if (!byParcel) {
+            return boxes.stream().filter(box -> code.equalsIgnoreCase(box.getBoxNo())).findFirst()
+                    .orElseThrow(() -> new BusinessException("未找到该成品箱"));
+        }
+        var item = items.stream().filter(value -> Objects.equals(value.getParcelId(), parcel.getId())).findFirst()
+                .orElseThrow(() -> new BusinessException("小包裹未关联成品箱"));
+        if (item.getPackedBoxId() == null && boxes.size() == 1) return boxes.getFirst();
+        return boxes.stream().filter(box -> box.getId().equals(item.getPackedBoxId())).findFirst()
+                .orElseThrow(() -> new BusinessException("小包裹未关联成品箱，请核对分箱记录"));
     }
 
     /**
@@ -503,6 +730,7 @@ public class WmsServiceImpl implements WmsService {
         if (order == null) {
             throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
         }
+        if (!order.canPrintShipmentLabel()) throw new BusinessException("确认到账后才能打印面单");
         Shipment shipment = shipmentMapper.selectOne(
                 new LambdaQueryWrapper<Shipment>().eq(Shipment::getOrderId, orderId)
         );

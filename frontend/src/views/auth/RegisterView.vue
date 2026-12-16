@@ -21,14 +21,14 @@
           <div class="grid grid-cols-2 gap-4">
             <div class="space-y-1.5">
               <label class="text-xs font-bold text-on-surface-variant ml-1">用户名 *</label>
-              <input v-model="form.username" type="text" placeholder="字母/数字"
+              <input v-model.trim="form.username" type="text" autocomplete="username" maxlength="20" placeholder="3–20 个字符"
                 class="w-full px-4 py-3 bg-surface-container-high border-none rounded-xl text-sm
                        focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
                        transition-all placeholder:text-outline outline-none" />
             </div>
             <div class="space-y-1.5">
               <label class="text-xs font-bold text-on-surface-variant ml-1">真实姓名</label>
-              <input v-model="form.realName" type="text" placeholder="将用于清关"
+              <input v-model.trim="form.realName" type="text" maxlength="50" autocomplete="name" placeholder="选填"
                 class="w-full px-4 py-3 bg-surface-container-high border-none rounded-xl text-sm
                        focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
                        transition-all placeholder:text-outline outline-none" />
@@ -37,7 +37,7 @@
 
           <div class="space-y-1.5">
             <label class="text-xs font-bold text-on-surface-variant ml-1">手机号</label>
-            <input v-model="form.phone" type="tel" placeholder="用于接收入库通知"
+            <input v-model.trim="form.phone" type="tel" autocomplete="tel" maxlength="11" placeholder="选填，中国大陆手机号"
               class="w-full px-4 py-3 bg-surface-container-high border-none rounded-xl text-sm
                      focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
                      transition-all placeholder:text-outline outline-none" />
@@ -46,7 +46,7 @@
           <div class="space-y-1.5">
             <label class="text-xs font-bold text-on-surface-variant ml-1">密码 *</label>
             <div class="relative">
-              <input v-model="form.password" :type="showPwd ? 'text' : 'password'" placeholder="至少 8 位，包含字母和数字"
+              <input v-model="form.password" :type="showPwd ? 'text' : 'password'" autocomplete="new-password" maxlength="72" placeholder="至少 8 位"
                 class="w-full px-4 py-3 pr-12 bg-surface-container-high border-none rounded-xl text-sm
                        focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
                        transition-all placeholder:text-outline outline-none" />
@@ -58,8 +58,14 @@
           </div>
 
           <div class="space-y-1.5">
+            <label for="confirm-registration-password" class="text-xs font-bold text-on-surface-variant ml-1">确认密码 *</label>
+            <input id="confirm-registration-password" v-model="form.confirmPassword" type="password" autocomplete="new-password"
+              maxlength="72" class="input-field w-full" placeholder="再次输入密码" />
+          </div>
+
+          <div class="space-y-1.5">
             <label class="text-xs font-bold text-on-surface-variant ml-1">货代邀请码 (选填)</label>
-            <input v-model="form.inviteCode" type="text" placeholder="货代提供的邀请码"
+            <input v-model.trim="form.inviteCode" type="text" maxlength="32" placeholder="货代提供的邀请码"
               class="w-full px-4 py-3 bg-surface-container-high border-none rounded-xl text-sm
                      focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
                      transition-all placeholder:text-outline outline-none" />
@@ -98,7 +104,7 @@ import request from '@/api/request'
 const router = useRouter()
 const loading = ref(false)
 const showPwd = ref(false)
-const form = ref({ username: '', realName: '', phone: '', password: '', inviteCode: '' })
+const form = ref({ username: '', realName: '', phone: '', password: '', confirmPassword: '', inviteCode: '' })
 
 const pwdStrength = computed(() => {
   const p = form.value.password
@@ -115,17 +121,37 @@ const strengthTextColors = ['text-error', 'text-tertiary', 'text-yellow-600', 't
 const strengthLabels = ['太弱', '一般', '较强', '非常强']
 
 async function handleRegister() {
-  if (!form.value.username || !form.value.password) {
-    ElMessage.warning('请填写必要信息')
+  if (loading.value) return
+  const { username, realName, phone, password, confirmPassword, inviteCode } = form.value
+  if (username.length < 3 || username.length > 20 || /[\s\x00-\x1f\x7f]/.test(username)) {
+    ElMessage.warning('用户名需要 3–20 个字符，且不能包含空格')
+    return
+  }
+  if (Array.from(password).length < 8 || !password.trim()) {
+    ElMessage.warning('请输入至少 8 位的新密码')
+    return
+  }
+  if (new TextEncoder().encode(password).length > 72) {
+    ElMessage.warning('密码最多 72 字节，中文和表情占多个字节')
+    return
+  }
+  if (password !== confirmPassword) {
+    ElMessage.warning('两次输入的密码不一致')
+    return
+  }
+  if (phone && !/^1[3-9]\d{9}$/.test(phone)) {
+    ElMessage.warning('请填写 11 位中国大陆手机号，或者留空')
     return
   }
   loading.value = true
   try {
-    await request.post('/auth/register', form.value)
+    await request.post('/auth/register', {
+      username, password, realName: realName || undefined, phone: phone || undefined, agentCode: inviteCode || undefined,
+    })
     ElMessage.success('注册成功，请登录')
     router.push('/login')
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '注册失败，请重试')
+  } catch {
+    // 请求层已经显示失败原因。
   } finally {
     loading.value = false
   }

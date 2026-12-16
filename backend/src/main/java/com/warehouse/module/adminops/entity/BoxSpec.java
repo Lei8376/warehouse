@@ -13,6 +13,10 @@ import java.time.LocalDateTime;
 public class BoxSpec {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String warehouseCode;
+    private BigDecimal tareKg;
+    private BigDecimal cost;
+
     private String boxName;
     private BigDecimal length;
     private BigDecimal width;

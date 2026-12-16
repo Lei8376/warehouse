@@ -33,6 +33,7 @@ public class ParcelVO {
     private BigDecimal profitAmount;
     private Integer quantity;
     private String shelfNo;
+    private String preferredSlotCode;
     private String warehouseCode;
     private Integer status;
     private String statusDesc;
@@ -46,6 +47,7 @@ public class ParcelVO {
     private String abnormalType;
     private String abnormalRemark;
     private String photoUrls;
+    private String inboundImages;
     private String remark;
     private String internalRemark;
     private String providerWaybillNo;

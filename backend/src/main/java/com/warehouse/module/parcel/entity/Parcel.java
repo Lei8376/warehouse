@@ -47,6 +47,7 @@ public class Parcel {
 
     @Schema(description = "货架位")
     private String shelfNo;
+    private String preferredSlotCode;
 
     @Schema(description = "仓库代码")
     private String warehouseCode;
@@ -253,7 +254,16 @@ public class Parcel {
     @Schema(description = "出库操作员")
     private Long outboundOperator;
 
+    private String repackNo;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getWorkTrackingNo() {
+        return repackNo == null ? trackingNo : repackNo;
+    }
+
     public static class Status {
+        public static final int RETURN_PENDING = 26;
+        public static final int RESTOCK_PENDING = 29;
         public static final int PENDING_SIGN  = 5;
         public static final int PENDING_IN    = 10;
         public static final int IN_STOCK      = 20;

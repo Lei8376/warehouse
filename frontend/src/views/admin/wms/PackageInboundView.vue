@@ -1,265 +1,167 @@
 <template>
-  <div class="w-full p-4 md:p-6 animate-[fadeIn_0.3s_ease]">
-    <header class="page-header mb-4 flex flex-wrap md:flex-nowrap items-start justify-between gap-4">
-      <div>
-        <h2 class="page-title">包裹入库</h2>
-        <p class="page-subtitle">管理待入库和已入库包裹，支持搜索筛选与批量操作</p>
-      </div>
-      <div class="w-full md:w-auto flex flex-wrap md:flex-nowrap gap-2 justify-end">
-        <button
-          v-for="tab in tabs"
-          :key="tab.value"
-          @click="switchTab(tab.value)"
-          :class="[
-            'h-9 px-4 rounded-full text-sm font-bold transition-all',
-            activeTab === tab.value
-              ? 'bg-primary text-white'
-              : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
-          ]"
-        >
-          {{ tab.label }}
-        </button>
-      </div>
-    </header>
-
-    <!-- 搜索栏 -->
-    <div class="bg-surface-container-lowest rounded-xl p-3 mb-3 shadow-card">
-      <div class="flex flex-wrap items-center gap-2">
-        <select v-model="query.searchType" class="input-field h-10 text-sm w-[120px]">
-          <option value="">全部</option>
-          <option value="customer">按客户</option>
-          <option value="tracking">按包裹单号</option>
-          <option value="goods">按货品</option>
-        </select>
-        <div class="relative">
-          <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-base">search</span>
-          <input v-model="query.keyword" @input="debouncedLoad" type="text" placeholder="输入包裹单号/客户/货品"
-            class="input-field pl-9 h-10 text-sm w-[260px]" />
+  <div class="warehouse-page warehouse-list">
+    <WarehousePageHeader title="包裹入库" :busy="loading || batchBusy || scanningInbound" @refresh="loadList">
+      <RouterLink class="admin-query-button admin-query-outline inline-flex items-center" to="/admin/in-stock">查看已入库</RouterLink>
+    </WarehousePageHeader>
+    <section class="scan-strip inbound-scan-strip" aria-labelledby="scan-label">
+      <div class="inbound-scan-layout">
+        <div class="inbound-scan-actions">
+          <h2 id="scan-label" class="whitespace-nowrap text-lg font-bold">扫码登记</h2>
+          <div class="scan-controls">
+            <TrackingScanInput ref="inboundScanner" label="登记入库" hide-camera placeholder="输入或扫描快递单号"
+              :busy="!stationWarehouse || scanningInbound || !!restockPreview || inboundDialog || createDialog || batchBusy || !!allocationNotice" :auto-lookup="canScanInbound" @scan="findInbound" />
+          </div>
+          <div class="inbound-allocation" role="group" aria-label="入库分配范围">
+            <select v-model="scanZone" class="admin-query-control" aria-label="入库分区"
+              :disabled="!stationWarehouse || allocationBusy" @change="changeScanZone">
+              <option value="">默认分配</option>
+              <option v-for="zone in scanZones" :key="zone" :value="zone">{{ zone }} 区</option>
+            </select>
+            <select v-model="scanRow" class="admin-query-control" aria-label="入库货架"
+              :disabled="!scanZone || allocationBusy" @change="changeScanRow">
+              <option value="">全部货架</option>
+              <option v-for="row in scanRows" :key="row" :value="row">{{ row }}</option>
+            </select>
+            <div class="inbound-shelf">
+              <el-autocomplete v-model="scanShelf" clearable aria-label="指定入库库位"
+                :disabled="!scanRow || allocationBusy" placeholder="指定库位"
+                :fetch-suggestions="suggestScanShelves" @input="saveScanScope" @select="saveScanScope" />
+            </div>
+          </div>
         </div>
-        <el-date-picker
-          v-model="query.dateFrom"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="开始日期"
-          class="!w-[180px]"
-        />
-        <el-date-picker
-          v-model="query.dateTo"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="结束日期"
-          class="!w-[180px]"
-        />
-        <button @click="loadList" class="btn-primary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2">
-          <span class="material-symbols-outlined text-base">search</span>搜索
-        </button>
-        <button @click="resetQuery" class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2">
-          <span class="material-symbols-outlined text-base">restart_alt</span>重置
-        </button>
-        <button @click="exportList" class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2">
-          <span class="material-symbols-outlined text-base">download</span>导出
-        </button>
-      </div>
-    </div>
-    <div class="bg-surface-container-lowest rounded-xl p-3 mb-3 shadow-card flex flex-wrap items-center gap-2">
-      <div v-if="activeTab === 10" class="flex w-full md:w-[520px] flex-none items-center gap-2">
-        <span class="material-symbols-outlined text-primary">barcode_scanner</span>
-        <input
-          ref="scanInputRef"
-          v-model="scanTrackingNo"
-          data-scan-input="true"
-          @input="scheduleScanInbound"
-          @keydown.enter.stop.prevent="handleScanEnter"
-          type="text"
-          placeholder="扫描/输入包裹单号，自动打开入库"
-          class="input-field h-10 text-sm flex-1"
-          autofocus
-        />
-        <button @click="handleScanButton" :disabled="scanLoading" class="btn-primary h-10 px-3 rounded-xl text-sm font-bold whitespace-nowrap">
-          {{ scanLoading ? '查询中...' : '扫码入库' }}
-        </button>
-      </div>
-      <button @click="openCreateDialog" class="btn-primary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2">
-        <span class="material-symbols-outlined text-base">add</span>新增包裹
-      </button>
-      <button v-if="activeTab === 10" class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2" @click="batchInbound">
-        <span class="material-symbols-outlined text-base">warehouse</span>批量上架
-      </button>
-      <button v-if="activeTab !== -1" class="h-10 px-4 rounded-xl text-sm font-bold bg-error text-white flex items-center gap-1.5 hover:bg-error/90 transition-colors" @click="batchDelete">
-        <span class="material-symbols-outlined text-base">delete</span>批量删除
-      </button>
-      <button class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2" @click="batchRemark">
-        <span class="material-symbols-outlined text-base">edit_note</span>批量备注
-      </button>
-    </div>
-
-    <!-- 统计栏 -->
-    <div class="flex items-center justify-between mb-2">
-      <p class="text-xs text-outline">
-        已选 <span class="font-bold text-primary">{{ selectedIds.length }}</span> 件 ·
-        共 <span class="font-bold text-on-surface">{{ total }}</span> 条 ·
-        包裹总重量：<span class="font-bold text-primary">{{ totalWeight.toFixed(2) }} kg</span>
-      </p>
-    </div>
-
-    <!-- 表格 -->
-    <div class="bg-surface-container-lowest rounded-xl shadow-card overflow-x-auto">
-      <table class="data-table w-full min-w-[1080px]">
-        <thead>
-          <tr>
-            <th class="w-8"><input type="checkbox" @change="toggleAll" :checked="allSelected" class="rounded" /></th>
-            <th>用户信息</th>
-            <th>包裹单号</th>
-            <th>仓库信息</th>
-            <th>包裹信息</th>
-            <th>时间</th>
-            <th v-if="activeTab === -1">出库信息</th>
-            <th>备注</th>
-            <th>图片</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="loading">
-            <td :colspan="activeTab === -1 ? 10 : 9" class="text-center py-16">
-              <span class="material-symbols-outlined animate-spin text-3xl block mx-auto mb-2 text-primary">progress_activity</span>
-            </td>
-          </tr>
-          <tr v-else-if="list.length === 0">
-            <td :colspan="activeTab === -1 ? 10 : 9" class="text-center py-16">
-              <span class="material-symbols-outlined text-5xl block mx-auto mb-3 text-primary/20">inventory_2</span>
-              <p class="text-outline text-sm">暂无包裹记录</p>
-            </td>
-          </tr>
-          <tr v-for="item in list" :key="item.id">
-            <td><input type="checkbox" v-model="selectedIds" :value="item.id" class="rounded" /></td>
-            <!-- 用户信息 -->
-            <td>
-              <div class="space-y-0.5 min-w-32">
-                <p class="text-[10px] text-outline">UID: <span class="font-bold text-on-surface">{{ item.userId }}</span></p>
-                <p class="text-sm font-bold text-on-surface">{{ item.customerName || '—' }}</p>
-                <span :class="['badge text-[10px]', roleClass(item.userRole)]">{{ roleLabel(item.userRole) }}</span>
-              </div>
-            </td>
-            <!-- 包裹单号 -->
-            <td>
-              <div class="space-y-0.5 min-w-36">
-                <p class="font-mono text-sm font-bold text-primary hover:underline cursor-pointer">{{ item.trackingNo }}</p>
-                <p class="font-mono text-[10px] text-outline">系统: {{ item.systemNo || '—' }}</p>
-                <span :class="['badge text-[10px]', statusClass(item.status)]">{{ item.statusLabel }}</span>
-              </div>
-            </td>
-            <!-- 仓库信息 -->
-            <td>
-              <div class="space-y-0.5 min-w-28">
-                <p class="text-xs text-on-surface-variant">仓库: <span class="font-bold">{{ item.warehouseCode || '—' }}</span></p>
-                <p class="text-xs text-on-surface-variant">货位: <span class="font-bold text-primary">{{ item.shelfNo || '—' }}</span></p>
-              </div>
-            </td>
-            <!-- 包裹信息 -->
-            <td>
-              <div class="space-y-0.5 min-w-40">
-                <p class="text-xs text-on-surface-variant">货品: {{ item.chineseName || item.goodsName || '—' }}</p>
-                <p class="text-xs text-on-surface-variant">
-                  实重: <span class="font-bold">{{ item.receivedWeight ? item.receivedWeight + ' kg' : '—' }}</span>
-                </p>
-                <p class="text-xs text-on-surface-variant">
-                  预报重: {{ item.forecastWeight ? item.forecastWeight + ' kg' : '—' }}
-                </p>
-              </div>
-            </td>
-            <!-- 时间 -->
-            <td>
-              <div class="space-y-0.5 min-w-32">
-                <p class="text-[10px] text-outline">报备: {{ formatDate(item.reportedAt) }}</p>
-                <p v-if="item.signTime" class="text-[10px] text-outline">签收: {{ formatDate(item.signTime) }}</p>
-                <p v-if="activeTab === 20 && item.inTime" class="text-[10px] text-primary font-bold">入库: {{ formatDate(item.inTime) }}</p>
-                <p v-if="activeTab === -1 && item.outboundTime" class="text-[10px] text-primary font-bold">出库: {{ formatDate(item.outboundTime) }}</p>
-              </div>
-            </td>
-            <!-- 出库信息（仅已出库tab） -->
-            <td v-if="activeTab === -1">
-              <div class="space-y-1 min-w-40">
-                <p class="text-xs font-bold" :class="item.outboundType === 'MANUAL' ? 'text-orange-500' : 'text-indigo-600'">
-                  {{ item.outboundType === 'MANUAL' ? '人工出库' : item.outboundType === 'PICK' ? '拣货出库' : '—' }}
-                </p>
-                <p v-if="item.outboundTime" class="text-[10px] text-outline">{{ formatDate(item.outboundTime) }}</p>
-              </div>
-            </td>
-            <!-- 备注 -->
-            <td>
-              <div class="space-y-0.5 min-w-28 max-w-40">
-                <p v-if="item.remark" class="text-[10px] text-outline truncate" :title="item.remark">报备: {{ item.remark }}</p>
-                <p v-if="item.internalRemark" class="text-[10px] text-on-surface-variant truncate" :title="item.internalRemark">入库: {{ item.internalRemark }}</p>
-                <p v-if="!item.remark && !item.internalRemark" class="text-[10px] text-outline">—</p>
-              </div>
-            </td>
-            <td>
-              <button @click="openParcelFlowImages(item)" class="h-7 min-w-[72px] px-2 rounded-md bg-surface-container text-on-surface-variant text-xs hover:bg-surface-container-high transition-colors">
-                查看图片
-              </button>
-            </td>
-            <!-- 操作 -->
-            <td>
-              <div class="flex flex-wrap gap-1 min-w-[220px]">
-                <!-- 待入库：入库按钮 -->
-                <button v-if="activeTab === 10" @click="openInbound(item)"
-                  class="h-7 min-w-[76px] px-2 rounded-md bg-primary text-white text-xs font-bold hover:bg-primary/90 transition-colors">
-                  入库
-                </button>
-                <!-- 已入库：提交打包申请 + 人工出库 -->
-                <template v-if="activeTab === 20">
-                  <button @click="openOutbound(item, 'PICK')"
-                    class="h-7 min-w-[86px] px-2 rounded-md bg-indigo-500 text-white text-xs font-bold hover:bg-indigo-600 transition-colors">
-                    提交打包申请
-                  </button>
-                  <button @click="openOutbound(item, 'MANUAL')"
-                    class="h-7 min-w-[76px] px-2 rounded-md bg-orange-500 text-white text-xs font-bold hover:bg-orange-600 transition-colors">
-                    出库
-                  </button>
-                </template>
-                <button v-if="activeTab === -1" @click="openDetail(item)"
-                  class="h-7 min-w-[76px] px-2 rounded-md bg-error text-white text-xs font-bold hover:bg-error/90 transition-colors">
-                  状态回退
-                </button>
-                <button @click="openDetail(item)"
-                  class="h-7 min-w-[72px] px-2 rounded-md bg-surface-container text-on-surface-variant text-xs hover:bg-surface-container-high transition-colors">
-                  修改
-                </button>
-                <button @click="openRowRemark(item)"
-                  class="h-7 min-w-[72px] px-2 rounded-md bg-surface-container text-on-surface-variant text-xs hover:bg-surface-container-high transition-colors">
-                  备注
-                </button>
-                <button v-if="activeTab === -1" @click="deleteSingle(item)"
-                  class="h-7 min-w-[72px] px-2 rounded-md bg-error text-white text-xs font-bold hover:bg-error/90 transition-colors">
-                  删除
-                </button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <!-- 分页 -->
-      <div class="flex items-center justify-between px-5 py-3 border-t border-surface-container-low">
-        <p class="text-xs text-outline">共 {{ total }} 条</p>
-        <div class="flex items-center gap-1">
-          <button @click="changePage(page - 1)" :disabled="page <= 1"
-            class="w-8 h-8 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container disabled:opacity-30">
-            <span class="material-symbols-outlined text-sm">chevron_left</span>
-          </button>
-          <span class="text-sm font-bold text-on-surface px-2">{{ page }}</span>
-          <button @click="changePage(page + 1)" :disabled="page * pageSize >= total"
-            class="w-8 h-8 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container disabled:opacity-30">
-            <span class="material-symbols-outlined text-sm">chevron_right</span>
-          </button>
+        <div role="status" aria-live="polite" class="scan-feedback" :class="scanResult?.slot
+          ? 'border-green-200 bg-green-100 text-green-900'
+          : scanResult ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-surface-container-high bg-surface-container-low'">
+          <span v-if="scanResult?.slot" class="material-symbols-outlined text-3xl" aria-hidden="true">check_circle</span>
+          <div class="min-w-0">
+            <p class="inbound-result-title font-bold">{{ scanningInbound ? '正在登记入库…' : (scanResult?.title || '等待扫码') }}</p>
+            <p v-if="scanResult?.message" class="mt-1 text-sm">{{ scanResult.message }}</p>
+            <p v-if="scanResult && !scanResult.slot" class="break-all text-sm">{{ scanResult.trackingNo }}</p>
+          </div>
+          <div v-if="scanResult?.slot" class="result-slot">
+            <p class="text-xs font-semibold">库位</p>
+            <p class="inbound-result-code break-words font-mono font-bold leading-none">{{ scanResult.slot }}</p>
+            <span class="sr-only">快递单号 {{ scanResult.trackingNo }}</span>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- 新增包裹弹框 -->
-    <div v-if="createDialog" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" @click.self="createDialog = false">
-      <div class="bg-surface-container-lowest rounded-3xl p-8 w-full max-w-lg shadow-primary-md">
-        <h3 class="font-bold text-on-surface text-xl mb-6">新增待入库包裹</h3>
+    <el-dialog v-model="allocationDialogOpen" title="请重新选择库位" width="min(26rem, 92vw)"
+      :close-on-click-modal="false" @closed="focusAfterAllocationNotice">
+      <p>{{ allocationNotice }}</p>
+      <template #footer><el-button type="primary" @click="allocationDialogOpen = false">知道了</el-button></template>
+    </el-dialog>
+
+    <AdminQueryBar v-model="query.trackingNo" label="待入库查询" input-label="查询快递单号"
+      clearable placeholder="查询快递单号 / 扫码" :max-length="64" :busy="batchBusy" @search="applyFilters" @reset="resetQuery">
+      <div class="inbound-customer">
+        <el-autocomplete v-model="query.customerKeyword" clearable :trigger-on-focus="false" :debounce="160"
+          :fetch-suggestions="suggestCustomers" aria-label="查询客户" placeholder="客户姓名或代码"
+          @input="query.customerId = undefined" @select="selectCustomer" @keydown.enter.prevent="submitCustomer">
+          <template #default="{ item }">{{ item.value }} <span class="text-xs text-slate-500">{{ item.customerCode }}</span></template>
+        </el-autocomplete>
+      </div>
+      <AdminDateRange v-model:from="query.dateFrom" v-model:to="query.dateTo" label="预报" @search="applyFilters" />
+    </AdminQueryBar>
+
+    <div class="admin-query admin-list-actions justify-between">
+      <p class="font-semibold" aria-live="polite">已选 {{ selectedIds.length }} 件</p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="admin-query-button admin-query-primary"
+          :disabled="!selectedIds.length || batchBusy || !stationWarehouse || scanningInbound" @click="batchInbound">批量入库</button>
+        <button type="button" class="admin-query-button admin-query-outline"
+          :disabled="!selectedIds.length || batchBusy" @click="openBatchEdit()">批量修改</button>
+        <button type="button" class="admin-query-button admin-query-danger"
+          :disabled="!selectedIds.length || batchBusy" @click="batchDelete()">批量删除</button>
+        <button type="button" class="admin-query-button" :disabled="!list.length || loading" @click="exportList">导出当前页</button>
+        <button type="button" class="admin-query-button admin-query-outline" @click="openCreateDialog">新增包裹</button>
+      </div>
+    </div>
+    <section class="admin-table-card" aria-label="待入库">
+      <div class="admin-table-scroll" ref="tableScroll">
+        <table class="queue-table admin-record-table">
+          <colgroup><col class="w-12" /><col class="w-[36%]" /><col class="w-[21%]" /><col /><col class="w-28" /></colgroup>
+          <thead>
+            <tr>
+              <th class="w-12"><input type="checkbox" aria-label="全选当前页" class="rounded"
+                :checked="allSelected" :indeterminate.prop="selectedIds.length > 0 && !allSelected"
+                :disabled="batchBusy || loading || !list.length" @change="toggleAll" /></th>
+              <th>快递单号</th><th>客户</th><th>预报时间</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="loading"><td colspan="5" class="py-10 text-center text-outline">正在加载包裹…</td></tr>
+            <tr v-else-if="listError"><td colspan="5" class="py-10 text-center text-error">加载失败，请重新查询。</td></tr>
+            <tr v-else-if="!list.length"><td colspan="5" class="py-10 text-center text-outline">暂无待入库包裹</td></tr>
+            <template v-else>
+              <tr v-for="item in list" :key="item.id" data-detail @click="queueDetail = item" :class="{ 'is-selected': selectedIds.includes(item.id) || queueDetail?.id === item.id }">
+                <td @click.stop><input v-model="selectedIds" type="checkbox" :value="item.id" :aria-label="`选择 ${item.trackingNo}`" class="rounded" :disabled="batchBusy" /></td>
+                <td><AdminTableText class="font-mono font-bold" :text="item.trackingNo" clickable @activate="queueDetail = item" /></td>
+                <td><span v-if="item.userId === 0" class="rounded bg-amber-200 px-1.5 py-0.5 text-xs text-amber-900">无人认领</span>
+                  <AdminTableText v-else :text="item.customerName" /></td>
+                <td>{{ formatDate(item.reportedAt) }}</td>
+                <td><button type="button" class="admin-table-action" :disabled="scanningInbound || batchBusy" @click.stop="openInbound(item)">手动入库</button></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <AdminListPager v-model:size="pageSize" :page="page" :total="total" unit="件" label="待入库分页"
+        :disabled="loading || batchBusy" @change="changePage" />
+    </section>
+
+    <el-dialog v-model="restockOpen" title="确认再次入库" width="min(480px, 94vw)"
+      :close-on-click-modal="false" :close-on-press-escape="!scanningInbound"
+      :show-close="!scanningInbound" @opened="restockConfirmButton?.focus()" @closed="focusInboundScanner">
+      <form v-if="restockPreview" class="space-y-4" @submit.prevent="confirmRestock">
+        <dl class="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-sm">
+          <dt>快递单号</dt><dd class="break-all font-mono">{{ restockPreview.trackingNo }}</dd>
+          <dt>首次入库时间</dt><dd>{{ restockPreview.firstInboundAt ? formatDate(restockPreview.firstInboundAt) : '暂无记录' }}</dd>
+          <dt>出库时间</dt><dd>{{ restockPreview.outboundAt ? formatDate(restockPreview.outboundAt) : '暂无记录' }}</dd>
+        </dl>
+        <p>确认再次入库后，系统会分配空闲库位。</p>
+        <p v-if="restockError" role="alert" class="text-error">{{ restockError }}</p>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn-secondary" :disabled="scanningInbound" @click="restockOpen = false">取消</button>
+          <button ref="restockConfirmButton" type="submit" class="btn-primary" :disabled="scanningInbound">确认再次入库</button>
+        </div>
+      </form>
+    </el-dialog>
+
+    <BusinessRecord v-model="queueDetail" type="parcel" :rows="list" v-slot="{row}">
+      <el-button type="danger" plain :disabled="batchBusy" @click="batchDelete(row)">删除</el-button>
+      <el-button :disabled="batchBusy" @click="openBatchEdit(row)">修改</el-button>
+      <el-button type="primary" :disabled="batchBusy" @click="queueDetail=null; openInbound(row)">手动入库</el-button>
+    </BusinessRecord>
+    <el-drawer v-model="batchEditVisible" :title="singleEdit ? '修改包裹 · '+singleEdit.trackingNo : '批量修改'" append-to-body :before-close="closeEdit" size="min(460px, 94vw)" :close-on-click-modal="false">
+      <form class="space-y-4" @submit.prevent="saveBatchEdit">
+        <label class="block space-y-1 text-sm">修改字段
+          <select v-model="batchEdit.field" @change="fillEditValue" class="input-field">
+            <option value="goodsName">货品名称</option>
+            <option value="internalRemark">内部备注</option>
+          </select>
+        </label>
+        <label class="block space-y-1 text-sm">新内容
+          <textarea v-model.trim="batchEdit.value" class="input-field" rows="3" maxlength="255" required />
+        </label>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn-secondary" :disabled="batchBusy" @click="closeEdit()">取消</button>
+          <button type="submit" class="btn-primary" :disabled="batchBusy || !batchEdit.value">保存</button>
+        </div>
+      </form>
+    </el-drawer>
+
+    <el-dialog v-model="batchResultVisible" title="批量入库结果" width="min(640px, 94vw)">
+      <ul class="max-h-80 divide-y overflow-auto">
+        <li v-for="result in batchResults" :key="result.trackingNo" class="flex flex-wrap items-center justify-between gap-2 py-2">
+          <span class="font-mono">{{ result.trackingNo }}</span>
+          <span>{{ result.title }} {{ result.slot || result.message }}</span>
+        </li>
+      </ul>
+    </el-dialog>
+
+    <el-drawer v-model="createDialog" title="新增待入库包裹" size="min(500px, 96vw)" :before-close="closeCreate" append-to-body>
         <div class="space-y-4">
           <div class="space-y-1.5">
             <label class="text-xs font-bold text-on-surface-variant">选择用户 *</label>
@@ -302,53 +204,12 @@
             <label class="text-xs font-bold text-on-surface-variant">备注</label>
             <textarea v-model="createForm.remark" rows="2" class="input-field resize-none" placeholder="可选"></textarea>
           </div>
-          <div class="flex gap-3 pt-2">
-            <button @click="handleCreate" :disabled="creating" class="btn-primary flex-1">
-              {{ creating ? '创建中...' : '创建包裹' }}
-            </button>
-            <button @click="createDialog = false" class="btn-secondary px-6">取消</button>
-          </div>
         </div>
-      </div>
-    </div>
-
-    <!-- 摄像头拍照弹窗（公用） -->
-    <div v-if="cameraDialog" class="fixed inset-0 bg-black/70 flex items-center justify-center z-[60] p-4" @click.self="() => closeCamera()">
-      <div class="bg-surface-container-lowest rounded-3xl overflow-hidden w-full max-w-sm shadow-primary-md">
-        <div class="p-4 flex items-center justify-between border-b border-surface-container-low">
-          <h4 class="font-bold text-on-surface">摄像头拍照</h4>
-          <button @click="() => closeCamera()" class="p-1 rounded-lg text-outline hover:text-on-surface">
-            <span class="material-symbols-outlined">close</span>
-          </button>
-        </div>
-        <div class="p-4 space-y-3">
-          <div class="relative rounded-2xl overflow-hidden bg-black aspect-[4/3]">
-            <video ref="videoRef" autoplay playsinline class="w-full h-full object-cover"></video>
-            <canvas ref="canvasRef" class="hidden"></canvas>
-            <div v-if="cameraLoading" class="absolute inset-0 flex items-center justify-center bg-black/60">
-              <div class="text-white text-sm flex items-center gap-2">
-                <span class="material-symbols-outlined animate-spin">progress_activity</span>摄像头启动中...
-              </div>
-            </div>
-            <div v-if="cameraError" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 gap-2 p-4">
-              <span class="material-symbols-outlined text-error text-4xl">no_photography</span>
-              <p class="text-white text-sm text-center">{{ cameraError }}</p>
-            </div>
-          </div>
-          <div class="flex gap-3">
-            <button @click="handleCameraShoot" :disabled="cameraLoading || !!cameraError"
-              class="flex-1 btn-primary flex items-center justify-center gap-2 py-3">
-              <span class="material-symbols-outlined">photo_camera</span>
-              拍照
-            </button>
-            <button @click="handleCameraDone" class="btn-secondary px-5">
-              完成
-            </button>
-          </div>
-          <p class="text-xs text-outline text-center">{{ cameraHintText }}</p>
-        </div>
-      </div>
-    </div>
+        <template #footer>
+          <el-button :disabled="creating" @click="closeCreate()">取消</el-button>
+          <el-button type="primary" :loading="creating" @click="handleCreate">创建包裹</el-button>
+        </template>
+    </el-drawer>
 
     <!-- 入库弹框 -->
     <div v-if="inboundDialog" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" @click.self="inboundDialog = false">
@@ -360,64 +221,101 @@
           </button>
         </div>
         <div class="p-6 space-y-4">
-          <div class="rounded-2xl bg-surface-container p-4 space-y-2">
-            <p class="text-xs font-bold text-outline uppercase tracking-wide">扫码入库信息</p>
-            <div class="grid grid-cols-2 gap-2 text-sm">
-              <div>
-                <span class="text-outline text-xs">单号：</span>
-                <span class="font-mono font-bold text-primary">{{ inboundTarget?.trackingNo || '—' }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">客户：</span>
-                <span class="font-bold">{{ inboundTarget?.customerName || inboundTarget?.userId || '—' }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">仓库：</span>
-                <span class="font-bold">{{ inboundForm.warehouseCode || '自动分配' }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">自动货位：</span>
-                <span class="font-bold text-primary">{{ inboundForm.shelfNo || '提交时自动分配' }}</span>
-              </div>
-              <div class="col-span-2">
-                <span class="text-outline text-xs">货物类别：</span>
-                <span>{{ inboundForm.goodsType || '用户未填写' }}</span>
+          <!-- 仓库选择 -->
+          <div class="space-y-1.5">
+            <label class="text-sm text-on-surface-variant">仓库：</label>
+            <select v-model="inboundForm.warehouseCode" @change="changeInboundWarehouse" class="input-field">
+              <option value="">-- 请选择仓库 --</option>
+              <option v-for="wh in availableWarehouses" :key="wh.code" :value="wh.code">{{ wh.name }}</option>
+            </select>
+          </div>
+          <!-- 库位选择（可视化面板） -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="text-sm text-on-surface-variant">
+                <span class="text-error">* </span>入库货位：
+              </label>
+              <div class="flex items-center gap-3 text-xs text-outline">
+                <span class="inline-flex items-center gap-1">
+                  <span class="w-3 h-3 rounded-sm border border-green-400 bg-green-100 inline-block"></span>空闲
+                </span>
+                <span class="inline-flex items-center gap-1">
+                  <span class="w-3 h-3 rounded-sm border border-blue-400 bg-blue-100 inline-block"></span>已占用
+                </span>
+                <span class="inline-flex items-center gap-1">
+                  <span class="w-3 h-3 rounded-sm border-2 border-primary bg-primary/10 inline-block"></span>已选
+                </span>
               </div>
             </div>
+            <div v-if="inboundForm.shelfNo"
+              class="flex items-center gap-2 px-3 py-2 rounded-xl bg-primary/8 border border-primary/20">
+              <span class="material-symbols-outlined text-primary text-base">shelves</span>
+              <span class="font-bold text-primary text-sm">{{ inboundForm.shelfNo }}</span>
+              <button @click="inboundForm.shelfNo = ''" class="ml-auto text-outline hover:text-error text-base leading-none">×</button>
+            </div>
+            <p v-else class="text-xs text-outline px-1">请选择一个空闲库位。</p>
+            <p v-if="inboundTarget?.preferredSlotCode" class="text-xs text-on-surface-variant">
+              客户选填 {{ inboundTarget.preferredSlotCode }}
+              <span v-if="!slotLoadingInbound && !freeSlotsForInbound.some(slot => slot.fullSlotCode === inboundTarget.preferredSlotCode)
+                && inboundForm.shelfNo !== inboundTarget.preferredSlotCode"> · 当前仓库不可用，请改选</span>
+            </p>
+            <p v-if="slotError" role="alert" class="text-sm text-error">{{ slotError }}</p>
+            <div v-if="slotPanelOpen" class="border border-surface-container-low rounded-2xl bg-surface-container-lowest overflow-hidden">
+              <div v-if="slotLoadingInbound" class="flex items-center justify-center gap-2 py-6 text-outline text-sm">
+                <span class="material-symbols-outlined animate-spin text-base">progress_activity</span>加载库位...
+              </div>
+              <div v-else-if="!slotError && freeSlotsForInbound.length === 0" class="py-6 text-center text-sm text-outline">
+                当前仓库没有空闲库位。<RouterLink class="text-primary" to="/admin/warehouse-config">查看库位配置</RouterLink>
+              </div>
+              <div v-else class="p-3 space-y-3 max-h-56 overflow-y-auto">
+                <div v-for="(rowSlots, rowKey) in groupedSlotsForInbound" :key="rowKey">
+                  <p class="text-[10px] font-bold text-outline mb-1.5 px-1">{{ rowKey }} 排</p>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button v-for="slot in rowSlots" :key="slot.id" type="button"
+                      @click="selectSlot(slot)"
+                      :disabled="slot.status === 2"
+                      :title="slot.status === 2 ? `已占用` : '点击选择'"
+                      :class="[
+                        'slot-btn text-xs font-mono px-2 py-1 rounded-lg border transition-all',
+                        inboundForm.shelfNo === slot.fullSlotCode
+                          ? 'bg-primary text-white border-primary shadow-sm'
+                          : slot.status === 2
+                            ? 'bg-blue-50 border-blue-200 text-blue-500 cursor-not-allowed opacity-60'
+                            : 'bg-green-50 border-green-300 text-green-800 hover:bg-green-100 hover:border-green-500'
+                      ]">
+                      {{ slot.fullSlotCode }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button type="button" @click="toggleSlotPanel"
+              class="w-full flex items-center justify-center gap-2 py-2 text-xs text-primary border border-primary/20 rounded-xl hover:bg-primary/5 transition-colors">
+              <span class="material-symbols-outlined text-base">{{ slotPanelOpen ? 'expand_less' : 'expand_more' }}</span>
+              {{ slotPanelOpen ? '收起库位面板' : '展开库位选择面板' }}
+              <span v-if="!slotPanelOpen && freeSlotsForInbound.length > 0" class="text-success font-bold">
+                ({{ freeSlotsForInbound.length }} 个空闲)
+              </span>
+            </button>
+          </div>
+          <!-- 货物类别 -->
+          <div class="space-y-1.5">
+            <label class="text-sm text-on-surface-variant"><span class="text-error">* </span>货物类别：</label>
+            <select v-model="inboundForm.goodsType" class="input-field">
+              <option value="">请选择类型</option>
+              <option value="普通货物">普通货物</option>
+              <option value="电子产品">电子产品</option>
+              <option value="服装">服装</option>
+              <option value="化妆品">化妆品</option>
+              <option value="食品">食品</option>
+              <option value="其他">其他</option>
+            </select>
           </div>
           <!-- 尺寸重量 -->
-          <div class="rounded-2xl border border-primary/15 bg-primary/5 p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p class="text-sm font-bold text-on-surface">实时称重</p>
-                <p class="text-xs text-outline">{{ scaleStatus }}</p>
-              </div>
-              <div class="flex items-center gap-2">
-                <button type="button" @click="toggleScaleConnection"
-                  class="h-9 px-3 rounded-xl text-xs font-bold bg-surface-container-lowest text-primary border border-primary/20 hover:bg-primary/10">
-                  {{ scaleConnected ? '断开电子秤' : '连接电子秤' }}
-                </button>
-                <button type="button" @click="applyRealtimeWeight"
-                  class="h-9 px-3 rounded-xl text-xs font-bold bg-primary text-white hover:bg-primary/90">
-                  写入重量
-                </button>
-              </div>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="text-xs text-outline">自动称重(kg)</label>
-                <input v-model.number="inboundForm.autoWeight" type="number" min="0" step="0.01" class="input-field h-10 mt-1" placeholder="设备接入后自动写入" readonly />
-              </div>
-              <div>
-                <label class="text-xs text-outline">实时重量(kg)</label>
-                <input v-model.number="inboundForm.realtimeWeight" type="number" min="0" step="0.01" class="input-field h-10 mt-1" placeholder="预留" readonly />
-              </div>
-            </div>
-          </div>
           <div class="grid grid-cols-2 gap-4">
             <div class="space-y-1.5">
-              <label class="text-sm text-on-surface-variant">重量(kg)：</label>
-              <input v-model.number="inboundForm.weight" type="number" min="0" step="0.01" class="input-field" placeholder="0.00" />
+              <label class="text-sm text-on-surface-variant">入库实重（kg，必填）：</label>
+              <input v-model.number="inboundForm.weight" type="number" min="0.001" max="99999.999" step="0.001" class="input-field" placeholder="0.00" />
             </div>
             <div class="space-y-1.5">
               <label class="text-sm text-on-surface-variant">长(cm)：</label>
@@ -462,34 +360,12 @@
             <label class="text-sm text-on-surface-variant">发货方式：</label>
             <p class="text-base font-bold text-error">{{ inboundTarget?.deliveryMode || '集齐再发' }}</p>
           </div>
-          <!-- 包裹照片 -->
-          <div class="space-y-2">
-            <label class="text-sm text-on-surface-variant">包裹照片（选填）：</label>
-            <div class="flex gap-2">
-              <button type="button" @click="triggerFileInput('inbound')"
-                class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-primary/40 text-primary text-sm font-bold hover:border-primary hover:bg-primary/5 transition-all">
-                <span class="material-symbols-outlined text-base">upload_file</span>本地上传
-              </button>
-              <button type="button" @click="openCamera('inbound')"
-                class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-secondary/50 text-secondary text-sm font-bold hover:border-secondary hover:bg-secondary/5 transition-all">
-                <span class="material-symbols-outlined text-base">photo_camera</span>摄像头拍照
-              </button>
-            </div>
-            <input ref="fileInputRef" type="file" accept="image/*" multiple class="hidden" @change="onFileChange('inbound', $event)" />
-            <div v-if="photoPreviewList.length > 0" class="grid grid-cols-3 gap-2">
-              <div v-for="(p, i) in photoPreviewList" :key="i"
-                class="relative group aspect-square rounded-xl overflow-hidden border border-surface-container-low bg-surface-container">
-                <img :src="p.dataUrl" class="w-full h-full object-cover" />
-                <button type="button" @click="removePhoto('inbound', i)"
-                  class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs leading-none">×</button>
-                <span class="absolute bottom-1 left-1 text-[9px] text-white bg-black/50 rounded px-1">{{ p.name }}</span>
-              </div>
-            </div>
-            <p v-if="photoPreviewList.length === 0" class="text-xs text-outline text-center py-2">暂无照片，可选择上传</p>
-          </div>
+          <WorkPhotoCapture v-if="inboundDialog" v-model="inboundPhoto" label="入库包裹及面单照片（必填）"
+            :disabled="inbounding" @busy-change="inboundPhotoBusy = $event" />
+
         </div>
         <div class="p-6 border-t border-surface-container-low flex gap-3">
-          <button @click="() => handleInbound()" :disabled="inbounding"
+          <button @click="handleInbound" :disabled="inbounding || inboundPhotoBusy"
             class="btn-primary flex-1 flex items-center justify-center gap-2">
             <span class="material-symbols-outlined text-base">warehouse</span>
             {{ inbounding ? '入库中...' : '确认入库' }}
@@ -499,205 +375,67 @@
       </div>
     </div>
 
-    <!-- 出库/拣货弹框 -->
-    <div v-if="outboundDialog" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" @click.self="outboundDialog = false">
-      <div class="bg-surface-container-lowest rounded-3xl w-full max-w-lg shadow-primary-md overflow-y-auto max-h-[90vh]">
-        <div class="p-6 border-b border-surface-container-low flex items-center justify-between">
-          <h3 class="font-bold text-on-surface text-lg">
-            {{ outboundType === 'PICK' ? '提交打包申请' : '人工出库' }}
-          </h3>
-          <button @click="outboundDialog = false" class="p-1 rounded-lg text-outline hover:text-on-surface">
-            <span class="material-symbols-outlined">close</span>
-          </button>
-        </div>
-        <div class="p-6 space-y-4">
-          <!-- 包裹信息展示 -->
-          <div class="bg-surface-container rounded-2xl p-4 space-y-2">
-            <p class="text-xs font-bold text-outline uppercase tracking-wide mb-1">包裹信息</p>
-            <div class="grid grid-cols-2 gap-2 text-sm">
-              <div>
-                <span class="text-outline text-xs">单号：</span>
-                <span class="font-mono font-bold text-primary">{{ outboundTarget?.trackingNo }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">客户：</span>
-                <span class="font-bold">{{ outboundTarget?.customerName || '—' }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">仓库：</span>
-                <span>{{ outboundTarget?.warehouseCode || '—' }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">货位：</span>
-                <span class="font-bold text-indigo-600">{{ outboundTarget?.shelfNo || '—' }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">货品：</span>
-                <span>{{ outboundTarget?.chineseName || outboundTarget?.goodsName || '—' }}</span>
-              </div>
-              <div>
-                <span class="text-outline text-xs">重量：</span>
-                <span>{{ outboundTarget?.receivedWeight ? outboundTarget.receivedWeight + ' kg' : '—' }}</span>
-              </div>
-            </div>
-          </div>
-          <!-- 出库类型说明 -->
-          <div :class="['rounded-xl px-4 py-2.5 text-sm font-bold flex items-center gap-2',
-            outboundType === 'PICK' ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-orange-50 text-orange-700 border border-orange-200']">
-            <span class="material-symbols-outlined text-base">{{ outboundType === 'PICK' ? 'conveyor_belt' : 'output' }}</span>
-            <span v-if="outboundType === 'PICK'">提交打包申请：包裹将进入<strong>待拣货</strong>流程</span>
-            <span v-else>人工出库：包裹将标记为<strong>人工出库</strong>，不进入打包流程</span>
-          </div>
-          <!-- 备注 -->
-          <div class="space-y-1.5">
-            <label class="text-sm text-on-surface-variant">出库备注（选填）：</label>
-            <textarea v-model="outboundForm.remark" rows="2" class="input-field resize-none" placeholder="可选填写出库说明"></textarea>
-          </div>
-          <!-- 出库照片 -->
-          <div class="space-y-2">
-            <label class="text-sm text-on-surface-variant">出库照片（选填）：</label>
-            <div class="flex gap-2">
-              <button type="button" @click="triggerFileInput('outbound')"
-                class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-primary/40 text-primary text-sm font-bold hover:border-primary hover:bg-primary/5 transition-all">
-                <span class="material-symbols-outlined text-base">upload_file</span>本地上传
-              </button>
-              <button type="button" @click="openCamera('outbound')"
-                class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-secondary/50 text-secondary text-sm font-bold hover:border-secondary hover:bg-secondary/5 transition-all">
-                <span class="material-symbols-outlined text-base">photo_camera</span>摄像头拍照
-              </button>
-            </div>
-            <input ref="outboundFileInputRef" type="file" accept="image/*" multiple class="hidden" @change="onFileChange('outbound', $event)" />
-            <div v-if="outboundPhotoList.length > 0" class="grid grid-cols-3 gap-2">
-              <div v-for="(p, i) in outboundPhotoList" :key="i"
-                class="relative group aspect-square rounded-xl overflow-hidden border border-surface-container-low bg-surface-container">
-                <img :src="p.dataUrl" class="w-full h-full object-cover" />
-                <button type="button" @click="removePhoto('outbound', i)"
-                  class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs leading-none">×</button>
-              </div>
-            </div>
-            <p v-if="outboundPhotoList.length === 0" class="text-xs text-outline text-center py-2">暂无照片，可选择上传</p>
-          </div>
-        </div>
-        <div class="p-6 border-t border-surface-container-low flex gap-3">
-          <button @click="handleOutbound" :disabled="outing"
-            :class="['flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl font-bold text-white transition-colors',
-              outboundType === 'PICK' ? 'bg-indigo-500 hover:bg-indigo-600' : 'bg-orange-500 hover:bg-orange-600',
-              outing ? 'opacity-60 cursor-not-allowed' : '']">
-            <span class="material-symbols-outlined text-base">{{ outboundType === 'PICK' ? 'conveyor_belt' : 'output' }}</span>
-            {{ outing ? '处理中...' : (outboundType === 'PICK' ? '确认提交申请' : '确认出库') }}
-          </button>
-          <button @click="outboundDialog = false" class="btn-secondary px-6">取消</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 已出库修改弹框 -->
-    <div v-if="modifyDialog" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" @click.self="modifyDialog = false">
-      <div class="bg-surface-container-lowest rounded-3xl w-full max-w-xl shadow-primary-md overflow-y-auto max-h-[90vh]">
-        <div class="p-6 border-b border-surface-container-low flex items-center justify-between">
-          <h3 class="font-bold text-on-surface text-lg">已出库修改/状态回退</h3>
-          <button @click="modifyDialog = false" class="p-1 rounded-lg text-outline hover:text-on-surface">
-            <span class="material-symbols-outlined">close</span>
-          </button>
-        </div>
-        <div class="p-6 space-y-4">
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1.5">
-              <label class="text-sm text-on-surface-variant">状态</label>
-              <select v-model.number="modifyForm.status" class="input-field">
-                <option v-for="s in modifyStatusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
-              </select>
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-sm text-on-surface-variant">货位</label>
-              <input v-model="modifyForm.shelfNo" class="input-field" placeholder="如 A1-1-1" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-sm text-on-surface-variant">出库类型</label>
-              <select v-model="modifyForm.outboundType" class="input-field">
-                <option value="">无</option>
-                <option value="MANUAL">人工出库</option>
-                <option value="PICK">拣货出库</option>
-              </select>
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-sm text-on-surface-variant">出库备注</label>
-              <input v-model="modifyForm.outboundRemark" class="input-field" placeholder="备注" />
-            </div>
-          </div>
-          <div class="space-y-1.5">
-            <label class="text-sm text-on-surface-variant">修改原因（必填）</label>
-            <textarea v-model="modifyForm.reason" rows="2" class="input-field resize-none" placeholder="例如：误操作回退为已入库"></textarea>
-          </div>
-          <div class="space-y-2">
-            <label class="text-sm text-on-surface-variant">出库图片</label>
-            <div class="flex gap-2">
-              <button type="button" @click="triggerFileInput('modify')"
-                class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-primary/40 text-primary text-sm font-bold hover:border-primary hover:bg-primary/5 transition-all">
-                <span class="material-symbols-outlined text-base">upload_file</span>本地上传
-              </button>
-              <button type="button" @click="openCamera('modify')"
-                class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-secondary/50 text-secondary text-sm font-bold hover:border-secondary hover:bg-secondary/5 transition-all">
-                <span class="material-symbols-outlined text-base">photo_camera</span>摄像头拍照
-              </button>
-            </div>
-            <input ref="modifyFileInputRef" type="file" accept="image/*" multiple class="hidden" @change="onFileChange('modify', $event)" />
-            <div v-if="modifyPhotoList.length > 0" class="grid grid-cols-3 gap-2">
-              <div v-for="(p, i) in modifyPhotoList" :key="i"
-                class="relative group aspect-square rounded-xl overflow-hidden border border-surface-container-low bg-surface-container">
-                <img :src="p.dataUrl" class="w-full h-full object-cover" />
-                <button type="button" @click="removePhoto('modify', i)"
-                  class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs leading-none">×</button>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="p-6 border-t border-surface-container-low flex gap-3">
-          <button @click="saveModify" class="btn-primary flex-1">保存修改</button>
-          <button @click="modifyDialog = false" class="btn-secondary px-6">取消</button>
-        </div>
-      </div>
-    </div>
-    <FlowImagesDialog
-      v-model:visible="flowImagesVisible"
-      :groups="flowImageGroups"
-      :biz-no="flowBizNo"
-      biz-type="PARCEL"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import BusinessRecord from '@/components/admin/BusinessRecord.vue' 
+import AdminListPager from '@/components/admin/AdminListPager.vue'
+import WarehousePageHeader from '@/components/admin/WarehousePageHeader.vue'
+import AdminQueryBar from '@/components/admin/AdminQueryBar.vue'
+import AdminDateRange from '@/components/admin/AdminDateRange.vue'
+import AdminTableText from '@/components/admin/AdminTableText.vue' 
+import { confirmDeletionWithReason } from '@/utils/confirmDeletion'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import TrackingScanInput from '../ops/components/TrackingScanInput.vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminOpsApi } from '@/api/adminOps'
+import { adminOpsApi, warehouseApi } from '@/api/adminOps'
+import { useWarehouseStationStore } from '@/store/warehouseStation'
+import { storeToRefs } from 'pinia'
 import { userManageApi } from '@/api/userManage'
-import FlowImagesDialog from '@/views/admin/ops/components/FlowImagesDialog.vue'
+import WorkPhotoCapture from '@/views/admin/ops/components/WorkPhotoCapture.vue'
 
-const router = useRouter()
+const route = useRoute()
 
-const loading = ref(false), inbounding = ref(false), outing = ref(false)
+const loading = ref(false), inbounding = ref(false)
 const list = ref<any[]>([]), total = ref(0), page = ref(1), pageSize = ref(20)
 const selectedIds = ref<number[]>([])
-const activeTab = ref<number>(10)
-
-const tabs = [
-  { label: '待入库', value: 10 },
-  { label: '已入库', value: 20 },
-  { label: '已出库', value: -1 },
-]
-
-const query = ref({
-  keyword: '',
-  searchType: '',
-  dateFrom: '',
-  dateTo: '',
-})
-const scanTrackingNo = ref('')
-const scanLoading = ref(false)
-const scanInputRef = ref<HTMLInputElement | null>(null)
-let scanTimer: ReturnType<typeof setTimeout> | null = null
+const tableScroll = ref<HTMLDivElement>()
+let suggestionVersion = 0
+async function suggestCustomers(text: string, done: (items: Record<string, any>[]) => void) {
+  const version = ++suggestionVersion
+  const prefix = text.trim().toLowerCase()
+  if (!prefix) return done([])
+  try {
+    const { data } = await userManageApi.searchCustomers(prefix, 15)
+    if (version !== suggestionVersion) return
+    done(data.filter((user: any) => [user.realName, user.username, user.customerCode]
+      .some(field => field?.toLowerCase().startsWith(prefix)))
+      .map((user: any) => ({ ...user, value: user.realName || user.username })))
+  } catch { if (version === suggestionVersion) done([]) }
+}
+let customerTimer: number | undefined
+function submitCustomer() {
+  window.clearTimeout(customerTimer)
+  customerTimer = window.setTimeout(applyFilters, 0)
+}
+function selectCustomer(item: Record<string, any>) {
+  query.value.customerId = item.id
+  submitCustomer()
+}
+onUnmounted(() => window.clearTimeout(customerTimer))
+const emptyQuery = () => ({ customerId: undefined as number | undefined, trackingNo: '', customerKeyword: '', dateFrom: '', dateTo: '' })
+const query = ref(emptyQuery())
+const appliedQuery = ref(emptyQuery())
+const listError = ref(false)
+const queueDetail = ref<any>(null)
+const batchBusy = ref(false)
+const batchEditVisible = ref(false)
+const batchEdit = ref<{ field: 'goodsName' | 'internalRemark'; value: string }>({ field: 'goodsName', value: '' })
+const batchResultVisible = ref(false)
+interface InboundResult { trackingNo: string; title: string; slot?: string; message: string }
+const batchResults = ref<InboundResult[]>([])
 
 // 新增包裹
 const createDialog = ref(false), creating = ref(false)
@@ -707,16 +445,118 @@ const createForm = ref({ selectedUser: null as any, trackingNo: '', goodsName: '
 // 入库
 const inboundDialog = ref(false)
 const inboundTarget = ref<any>(null)
+const inboundScanner = ref<InstanceType<typeof TrackingScanInput>>()
+const scanningInbound = ref(false)
+const scanResult = ref<InboundResult | null>(null)
+interface RestockPreview {
+  taskId: number
+  trackingNo: string
+  warehouseCode: string
+  firstInboundAt?: string
+  outboundAt?: string
+}
+const restockPreview = ref<RestockPreview>()
+const restockConfirmButton = ref<HTMLButtonElement>()
+const restockError = ref('')
+const restockOpen = computed({
+  get: () => !!restockPreview.value,
+  set: open => { if (!open && !scanningInbound.value) restockPreview.value = undefined },
+})
+const station = useWarehouseStationStore()
+const { currentCode: stationWarehouse, activeWarehouses: stationWarehouses } = storeToRefs(station)
+const scanZone = ref('')
+const scanRow = ref('')
+const scanShelf = ref('')
+const scanZones = ref<string[]>([])
+const scanSlots = ref<SlotItem[]>([])
+const scanRows = computed(() => [...new Set(scanSlots.value
+  .filter(slot => slot.zoneCode === scanZone.value && slot.rowNo)
+  .map(slot => slot.rowNo))])
+const slotsOnScanRow = computed(() => scanSlots.value.filter(slot =>
+  slot.zoneCode === scanZone.value && slot.rowNo === scanRow.value))
+const allocationBusy = computed(() => scanningInbound.value || batchBusy.value || restockOpen.value)
+const allocationNotice = ref('')
+const allocationDialogOpen = computed({
+  get: () => !!allocationNotice.value,
+  set: open => { if (!open) allocationNotice.value = '' },
+})
+
+function scopeKey(warehouse: string) {
+  return 'inbound-scope:' + warehouse
+}
+
+function saveScanScope() {
+  if (!stationWarehouse.value) return
+  sessionStorage.setItem(scopeKey(stationWarehouse.value), JSON.stringify({
+    zone: scanZone.value, row: scanRow.value, shelf: selectedScanSlot.value?.fullSlotCode || '',
+  }))
+}
+
+function changeScanZone() {
+  scanRow.value = ''
+  changeScanRow()
+}
+
+function changeScanRow() {
+  scanShelf.value = ''
+  saveScanScope()
+}
+
+function suggestScanShelves(text: string, done: (items: { value: string }[]) => void) {
+  const needle = text.replace(/-/g, '').toUpperCase()
+  done(slotsOnScanRow.value.filter(slot => slot.fullSlotCode.replace(/-/g, '').toUpperCase().includes(needle))
+    .slice(0, 30).map(slot => ({ value: slot.fullSlotCode })))
+}
+
+const selectedScanSlot = computed(() => slotsOnScanRow.value.find(slot =>
+  slot.fullSlotCode.toUpperCase() === scanShelf.value.trim().toUpperCase()))
+
+function scanScope() {
+  if (scanShelf.value.trim() && !selectedScanSlot.value) {
+    allocationNotice.value = '请从当前货架选择库位，或清空库位后在货架内自动分配。'
+    return
+  }
+  return { zoneCode: scanZone.value || undefined, rowNo: scanRow.value || undefined, shelfNo: selectedScanSlot.value?.fullSlotCode }
+}
+
+watch(stationWarehouse, async (warehouse, _, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  scanZone.value = ''
+  scanRow.value = ''
+  scanShelf.value = ''
+  scanZones.value = []
+  scanSlots.value = []
+  if (!warehouse) return
+  const saved = sessionStorage.getItem(scopeKey(warehouse))
+  if (saved) {
+    const scope = JSON.parse(saved) as { zone: string; row?: string; shelf: string }
+    scanZone.value = scope.zone
+    scanRow.value = scope.row || ''
+    scanShelf.value = scope.shelf
+  }
+  try {
+    const [zones, slots] = await Promise.all([warehouseApi.zones(warehouse), warehouseApi.slots(warehouse)])
+    if (!current) return
+    scanZones.value = zones.data || []
+    scanSlots.value = slots.data || []
+    // Older saved selections only carried the full slot code.
+    if (!scanRow.value && scanShelf.value) {
+      scanRow.value = scanSlots.value.find(slot =>
+        slot.zoneCode === scanZone.value && slot.fullSlotCode === scanShelf.value)?.rowNo || ''
+    }
+  } catch {
+    // The server still validates a saved allocation scope.
+  }
+}, { immediate: true })
+
 const inboundForm = ref({
   warehouseCode: 'WH-A1',
   zoneCode: '',
   shelfNo: '',
-  forceOccupy: false,
   userId: null as number | null,
   goodsType: '',
   weight: null as number | null,
-  autoWeight: null as number | null,
-  realtimeWeight: null as number | null,
   length: null as number | null,
   width: null as number | null,
   height: null as number | null,
@@ -724,56 +564,83 @@ const inboundForm = ref({
   preReportRemark: '',
   isPrint: true,
 })
-const scaleConnected = ref(false)
-const scaleStatus = ref('电子秤接口已预留，当前未连接设备')
-
-// 出库/拣货
-const outboundDialog = ref(false)
-const outboundTarget = ref<any>(null)
-const outboundType = ref<'PICK' | 'MANUAL'>('PICK')
-const outboundForm = ref({ remark: '' })
-const outboundPhotoList = ref<PhotoItem[]>([])
-const modifyDialog = ref(false)
-const modifyTarget = ref<any>(null)
-const modifyForm = ref({
-  status: 20,
-  shelfNo: '',
-  outboundType: '',
-  outboundRemark: '',
-  reason: '',
-})
-const modifyPhotoList = ref<PhotoItem[]>([])
-const modifyStatusOptions = [
-  { label: '待入库', value: 10 },
-  { label: '已入库', value: 20 },
-  { label: '待拣货', value: 25 },
-  { label: '待打包', value: 30 },
-  { label: '已打包', value: 40 },
-  { label: '已出库', value: 45 },
-  { label: '已发货', value: 50 },
-]
 
 // 图片预览
-const flowImagesVisible = ref(false)
-const flowImageGroups = ref<any[]>([])
-const flowBizNo = ref('')
 
 // ===== 库位选择 =====
 interface SlotItem {
   id: number; warehouseCode: string; warehouseName: string; rowNo: string
   layerNo: number; slotNo: number; fullSlotCode: string; status: number
-  occupied?: boolean; customerName?: string
+  occupied?: boolean; customerName?: string; zoneCode?: string
 }
 
+const slotPanelOpen = ref(false)
+const slotLoadingInbound = ref(false)
 const freeSlotsForInbound = ref<SlotItem[]>([])
+const allSlotsForInbound = ref<SlotItem[]>([])
+const slotError = ref('')
+let slotRequest = 0
+
+const availableWarehouses = computed(() => {
+  const map = new Map<string, string>()
+  allSlotsForInbound.value.forEach(s => {
+    if (s.warehouseCode) map.set(s.warehouseCode, s.warehouseName || s.warehouseCode)
+  })
+  if (map.size === 0) map.set('WH-A1', '沐杰集运仓库')
+  return Array.from(map.entries()).map(([code, name]) => ({ code, name }))
+})
+
+const groupedSlotsForInbound = computed(() => {
+  const src = freeSlotsForInbound.value
+  const filtered = inboundForm.value.warehouseCode
+    ? src.filter(s => s.warehouseCode === inboundForm.value.warehouseCode)
+    : src
+  const result: Record<string, SlotItem[]> = {}
+  for (const slot of filtered) {
+    const row = slot.rowNo || '未分区'
+    if (!result[row]) result[row] = []
+    result[row].push(slot)
+  }
+  for (const arr of Object.values(result)) {
+    arr.sort((a, b) => (a.layerNo - b.layerNo) * 100 + (a.slotNo - b.slotNo))
+  }
+  return result
+})
 
 async function loadFreeSlots() {
+  const request = ++slotRequest
+  slotLoadingInbound.value = true
+  slotError.value = ''
+  freeSlotsForInbound.value = []
   try {
-    const freeRes = await adminOpsApi.freeSlots(inboundForm.value.warehouseCode || undefined)
+    const [freeRes, allRes] = await Promise.all([
+      adminOpsApi.freeSlots(inboundForm.value.warehouseCode || undefined),
+      adminOpsApi.warehouseSlots(),
+    ])
+    if (request !== slotRequest) return
     freeSlotsForInbound.value = freeRes.data || []
+    allSlotsForInbound.value = allRes.data || []
+    const target = inboundTarget.value
+    if (!inboundForm.value.shelfNo && target?.preferredSlotCode
+        && freeSlotsForInbound.value.some(slot => slot.fullSlotCode === target.preferredSlotCode)) {
+      inboundForm.value.shelfNo = target.preferredSlotCode
+    }
   } catch {
-    freeSlotsForInbound.value = []
+    if (request === slotRequest) slotError.value = '暂时无法读取空闲库位，请刷新后重试。'
+  } finally {
+    if (request === slotRequest) slotLoadingInbound.value = false
   }
+}
+
+function changeInboundWarehouse() {
+  inboundForm.value.shelfNo = ''
+  slotPanelOpen.value = true
+  void loadFreeSlots()
+}
+
+function toggleSlotPanel() {
+  slotPanelOpen.value = !slotPanelOpen.value
+  if (slotPanelOpen.value && !slotLoadingInbound.value && (slotError.value || !allSlotsForInbound.value.length)) void loadFreeSlots()
 }
 
 function selectSlot(slot: SlotItem) {
@@ -781,218 +648,10 @@ function selectSlot(slot: SlotItem) {
   inboundForm.value.warehouseCode = slot.warehouseCode
 }
 
-function autoSelectFirstFreeSlot() {
-  const preferred = freeSlotsForInbound.value.find(s => s.warehouseCode === inboundForm.value.warehouseCode)
-    || freeSlotsForInbound.value[0]
-  if (preferred) selectSlot(preferred)
-}
+const inboundPhoto = ref('')
+const inboundPhotoBusy = ref(false)
 
-// ---------- 照片上传（通用） ----------
-interface PhotoItem { name: string; dataUrl: string; file?: File }
-const photoPreviewList = ref<PhotoItem[]>([])
-const fileInputRef = ref<HTMLInputElement | null>(null)
-const outboundFileInputRef = ref<HTMLInputElement | null>(null)
-const modifyFileInputRef = ref<HTMLInputElement | null>(null)
 
-function triggerFileInput(target: 'inbound' | 'outbound' | 'modify') {
-  if (target === 'inbound') fileInputRef.value?.click()
-  else if (target === 'outbound') outboundFileInputRef.value?.click()
-  else modifyFileInputRef.value?.click()
-}
-
-function onFileChange(target: 'inbound' | 'outbound' | 'modify', e: Event) {
-  const files = (e.target as HTMLInputElement).files
-  if (!files) return
-  const list = target === 'inbound' ? photoPreviewList : target === 'outbound' ? outboundPhotoList : modifyPhotoList
-  Array.from(files).forEach(file => {
-    const reader = new FileReader()
-    reader.onload = ev => {
-      list.value.push({ name: file.name, dataUrl: ev.target?.result as string, file })
-    }
-    reader.readAsDataURL(file)
-  })
-  const ref = target === 'inbound' ? fileInputRef : target === 'outbound' ? outboundFileInputRef : modifyFileInputRef
-  if (ref.value) ref.value.value = ''
-}
-
-function removePhoto(target: 'inbound' | 'outbound' | 'modify', i: number) {
-  if (target === 'inbound') photoPreviewList.value.splice(i, 1)
-  else if (target === 'outbound') outboundPhotoList.value.splice(i, 1)
-  else modifyPhotoList.value.splice(i, 1)
-}
-
-// ---------- 摄像头 ----------
-const cameraDialog = ref(false)
-const cameraLoading = ref(false)
-const cameraError = ref('')
-const inboundPhotoReady = ref(false)
-const videoRef = ref<HTMLVideoElement | null>(null)
-const canvasRef = ref<HTMLCanvasElement | null>(null)
-let mediaStream: MediaStream | null = null
-let cameraTarget: 'inbound' | 'outbound' | 'modify' = 'inbound'
-
-const cameraHintText = computed(() => {
-  if (cameraTarget === 'inbound') {
-    return inboundPhotoReady.value
-      ? '照片已添加，再按一次回车完成入库并回到扫码框'
-      : '点击"拍照"或按回车添加照片，拍照成功后回到入库弹窗'
-  }
-  return '点击"拍照"添加照片，可多次拍摄，完成后点"完成"'
-})
-
-async function openCamera(target: 'inbound' | 'outbound' | 'modify') {
-  cameraTarget = target
-  cameraDialog.value = true
-  cameraLoading.value = true
-  cameraError.value = ''
-  if (target === 'inbound') inboundPhotoReady.value = false
-  await new Promise(r => setTimeout(r, 50))
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
-    if (videoRef.value) videoRef.value.srcObject = mediaStream
-  } catch (err: any) {
-    cameraError.value = err?.name === 'NotAllowedError'
-      ? '摄像头权限被拒绝，请在浏览器设置中允许访问摄像头'
-      : '无法访问摄像头：' + (err?.message || '未知错误')
-  } finally { cameraLoading.value = false }
-}
-
-function capturePhoto() {
-  if (!videoRef.value || !canvasRef.value || cameraLoading.value || cameraError.value) return false
-  const video = videoRef.value, canvas = canvasRef.value
-  canvas.width = video.videoWidth || 640
-  canvas.height = video.videoHeight || 480
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return false
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
-  const list = cameraTarget === 'inbound'
-    ? photoPreviewList
-    : cameraTarget === 'outbound'
-      ? outboundPhotoList
-      : modifyPhotoList
-  const idx = list.value.filter(p => p.name.startsWith('拍照_')).length + 1
-  list.value.push({ name: `拍照_${idx}.jpg`, dataUrl })
-  ElMessage.success('拍照成功')
-  return true
-}
-
-function handleCameraShoot() {
-  if (!capturePhoto()) return
-  if (cameraTarget === 'inbound') {
-    inboundPhotoReady.value = true
-    closeCamera()
-  }
-}
-
-function closeCamera() {
-  mediaStream?.getTracks().forEach(t => t.stop())
-  mediaStream = null
-  cameraDialog.value = false
-}
-
-async function handleInboundEnter(e: KeyboardEvent) {
-  if (!inboundDialog.value || e.key !== 'Enter') return
-  const target = e.target as HTMLElement | null
-  if (target?.tagName === 'TEXTAREA') return
-  if ((e as KeyboardEvent).repeat) return
-  e.preventDefault()
-  e.stopPropagation()
-  if (cameraDialog.value) {
-    handleCameraShoot()
-    return
-  }
-  if (inboundPhotoReady.value) {
-    await finishInboundAfterPhoto()
-    return
-  }
-  await openCamera('inbound')
-}
-
-async function handleCameraDone() {
-  closeCamera()
-}
-
-async function finishInboundAfterPhoto() {
-  closeCamera()
-  await handleInbound({ silent: true, refocusScan: true })
-}
-
-function toggleScaleConnection() {
-  scaleConnected.value = !scaleConnected.value
-  scaleStatus.value = scaleConnected.value
-    ? '已进入待接入状态：后续可对接串口、WebUSB 或本地称重服务'
-    : '电子秤接口已预留，当前未连接设备'
-}
-
-function applyRealtimeWeight() {
-  const weight = inboundForm.value.realtimeWeight || inboundForm.value.autoWeight
-  if (!weight) {
-    ElMessage.warning('暂无实时称重数据')
-    return
-  }
-  inboundForm.value.weight = weight
-  ElMessage.success('已写入重量')
-}
-
-async function openParcelFlowImages(item: any) {
-  const res = await adminOpsApi.parcelFlowImages(item.id)
-  flowImageGroups.value = res.data?.groups || []
-  flowBizNo.value = item.trackingNo || String(item.id)
-  flowImagesVisible.value = true
-}
-
-async function openRowRemark(item: any) {
-  try {
-    const { value } = await ElMessageBox.prompt('请输入备注内容', '备注', {
-      inputPlaceholder: '例如：已电话确认包裹信息',
-      inputValue: item.internalRemark || item.remark || '',
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-    })
-    await adminOpsApi.writeOperationLog({
-      operationType: 'PARCEL_REMARK',
-      targetType: 'PARCEL',
-      targetId: item.id,
-      targetNo: item.trackingNo || String(item.id),
-      description: value || '',
-      extra: { parcelId: item.id, remark: value || '' },
-    })
-    ElMessage.success('备注已保存')
-    await loadList()
-  } catch {
-    // cancelled
-  }
-}
-
-async function deleteSingle(item: any) {
-  try {
-    const { value } = await ElMessageBox.prompt('请输入删除原因', '删除包裹', {
-      inputPlaceholder: '例如：重复包裹，已人工核销',
-      confirmButtonText: '下一步',
-      cancelButtonText: '取消',
-    })
-    await ElMessageBox.confirm('确认删除该包裹吗？若存在流程关联会被后端拦截。', '请确认', { type: 'warning' })
-    await adminOpsApi.batchDeletePackages({ ids: [item.id], reason: (value || '').trim() || '单条删除', force: false })
-    ElMessage.success('删除成功')
-    await loadList()
-  } catch (e: any) {
-    const msg = e?.response?.data?.message
-    if (msg && msg !== 'cancel') {
-      ElMessageBox.alert(String(msg), '删除失败', { type: 'error' })
-    }
-  }
-}
-
-function parseImages(json: string | null): string[] {
-  if (!json) return []
-  try { return JSON.parse(json) } catch { return [] }
-}
-
-// ---------- 列表数据 ----------
-const totalWeight = computed(() =>
-  list.value.reduce((sum, item) => sum + (item.receivedWeight || 0), 0)
-)
 const allSelected = computed(() =>
   list.value.length > 0 && list.value.every(i => selectedIds.value.includes(i.id))
 )
@@ -1002,33 +661,58 @@ function toggleAll(e: Event) {
   selectedIds.value = checked ? list.value.map(i => i.id) : []
 }
 
+let listRequest = 0
 async function loadList() {
+  const requestId = ++listRequest
   loading.value = true
+  listError.value = false
   selectedIds.value = []
+  const filters = appliedQuery.value
   try {
-    const statusParam = activeTab.value === -1 ? 'outbound' : activeTab.value
     const res = await adminOpsApi.packageList({
       current: page.value,
       size: pageSize.value,
-      status: statusParam,
-      searchType: query.value.searchType || undefined,
-      keyword: query.value.keyword || undefined,
-      dateFrom: query.value.dateFrom || undefined,
-      dateTo: query.value.dateTo || undefined,
-    } as any)
+      status: 10,
+      trackingNo: filters.trackingNo || undefined,
+      customerId: filters.customerId,
+      customerKeyword: filters.customerId ? undefined : filters.customerKeyword || undefined,
+      dateFrom: filters.dateFrom || undefined,
+      dateTo: filters.dateTo || undefined,
+    })
+    if (requestId !== listRequest) return
     list.value = res.data?.records || []
     total.value = res.data?.total || 0
-  } catch { list.value = []; total.value = 0 }
-  finally { loading.value = false }
+    const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value))
+    if (page.value > lastPage) await changePage(lastPage)
+  } catch {
+    if (requestId !== listRequest) return
+    listError.value = true
+    list.value = []
+    total.value = 0
+  } finally {
+    if (requestId === listRequest) loading.value = false
+  }
 }
 
-let timer: any
-function debouncedLoad() { clearTimeout(timer); timer = setTimeout(loadList, 400) }
-function changePage(p: number) { page.value = p; loadList() }
-function switchTab(v: number) { activeTab.value = v; page.value = 1; loadList() }
+function changePage(p: number) {
+  tableScroll.value?.scrollTo({ top: 0 })
+  page.value = p
+  return loadList()
+}
+
+function applyFilters() {
+  if (batchBusy.value) return
+  if (query.value.dateFrom && query.value.dateTo && query.value.dateFrom > query.value.dateTo) {
+    ElMessage.warning('结束日期不能早于开始日期')
+    return
+  }
+  appliedQuery.value = { ...query.value }
+  void changePage(1)
+}
+
 function resetQuery() {
-  query.value = { keyword: '', searchType: '', dateFrom: '', dateTo: '' }
-  page.value = 1; loadList()
+  query.value = emptyQuery()
+  applyFilters()
 }
 
 // ---------- 新增包裹 ----------
@@ -1044,8 +728,8 @@ async function searchCreateUsers() {
   if (!createUserKw.value) { createUserOpts.value = []; return }
   createUserTimer = setTimeout(async () => {
     try {
-      const res = await userManageApi.listUsers({ keyword: createUserKw.value, size: 8 })
-      createUserOpts.value = res.data?.records || []
+      const res = await userManageApi.searchCustomers(createUserKw.value, 8)
+      createUserOpts.value = res.data || []
     } catch { createUserOpts.value = [] }
   }, 300)
 }
@@ -1060,129 +744,197 @@ async function handleCreate() {
   if (!createForm.value.selectedUser?.id) { ElMessage.warning('请选择用户'); return }
   creating.value = true
   try {
-    const res = await adminOpsApi.createPendingSign({
+    await adminOpsApi.createPendingInbound({
       userId: createForm.value.selectedUser.id,
       trackingNo: createForm.value.trackingNo || undefined,
       goodsName: createForm.value.goodsName || undefined,
       carrier: createForm.value.carrier || undefined,
       remark: createForm.value.remark || undefined,
     })
-    const newId = res.data?.id
-    if (newId) await adminOpsApi.confirmSign(newId)
-    ElMessage.success('包裹已创建并签收，可在待入库列表操作入库')
+    ElMessage.success('包裹已登记，可在待入库列表操作入库')
     createDialog.value = false
-    activeTab.value = 10; page.value = 1; await loadList()
+    await changePage(1)
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message || '创建失败')
   } finally { creating.value = false }
 }
 
 // ---------- 入库 ----------
-function scheduleScanInbound() {
-  if (scanTimer) clearTimeout(scanTimer)
-  const trackingNo = scanTrackingNo.value.trim()
-  if (trackingNo.length < 4 || scanLoading.value) return
-  scanTimer = setTimeout(() => {
-    handleScanInbound({ silentEmpty: true })
-  }, 250)
+async function canScanInbound(code: string) {
+  // An exact match must also be the only known prefix match. This avoids saving a shorter
+  // waybill while the operator is still typing a longer one.
+  const response = await adminOpsApi.packageList({ current: 1, size: 2, searchType: 'tracking_prefix', keyword: code })
+  return response.data?.total === 1
+    && response.data.records[0]?.trackingNo.toUpperCase() === code.toUpperCase()
 }
 
-function handleScanEnter() {
-  if (!scanTrackingNo.value.trim()) return
-  handleScanInbound({ silentEmpty: true })
+const allocationLabels: Record<string, string> = {
+  NO_PREFERENCE: '未选库位，已自动分配',
+  ROW_ASSIGNED: '已在所选货架分配库位',
+  ZONE_ASSIGNED: '已在所选分区分配库位',
+  MANUALLY_CHOSEN: '使用指定库位',
+  PREFERENCE_USED: '使用客户选择的库位',
 }
 
-function handleScanButton() {
-  handleScanInbound({ silentEmpty: false })
+const allocationErrors: Record<string, string> = {
+  ROW_FULL: '该货架位置已满，请重新选择。',
+  ZONE_FULL: '该区域位置已满，请重新选择。',
+  SLOT_REQUIRED: '该库位不可用，请重新选择。',
+  CUSTOMER_SLOT_UNAVAILABLE: '客户指定的库位不可用，请核对库位或仓库后重试。',
+  NO_FREE_SLOT: '当前仓库暂无空余库位，请检查库位后重试。',
 }
 
-async function handleScanInbound(options: { silentEmpty?: boolean } = {}) {
-  if (scanTimer) {
-    clearTimeout(scanTimer)
-    scanTimer = null
+function toInboundResult(trackingNo: string, data: {
+  outcome: string
+  allocationReason?: string
+  parcel?: { userId: number; shelfNo?: string; statusLabel?: string }
+}): InboundResult {
+  const item = data.parcel
+  if (data.outcome === 'RECORDED' || data.outcome === 'ALREADY_IN_STOCK') {
+    return {
+      trackingNo,
+      title: data.outcome === 'RECORDED' ? '入库成功' : '已入库',
+      slot: item?.shelfNo,
+      message: [item?.userId === 0 ? '无人认领' : '', allocationLabels[data.allocationReason || '']]
+        .filter(Boolean).join(' · '),
+    }
   }
-  const trackingNo = scanTrackingNo.value.trim()
-  if (!trackingNo) {
-    if (options.silentEmpty || inboundDialog.value || cameraDialog.value) return
-    ElMessage.warning('请先扫描或输入包裹单号')
+  if (allocationErrors[data.outcome]) {
+    return { trackingNo, title: '未入库', message: allocationErrors[data.outcome] }
+  }
+  return { trackingNo, title: '当前不能入库', message: item?.statusLabel || '请核对包裹。' }
+}
+
+async function findInbound(trackingNo: string) {
+  if (scanningInbound.value || restockPreview.value || inboundDialog.value || batchBusy.value || !stationWarehouse.value) return
+  const scope = scanScope()
+  if (!scope) {
+    inboundScanner.value?.restore(trackingNo)
     return
   }
-  scanInputRef.value?.blur()
-  scanLoading.value = true
+  scanResult.value = null
+  scanningInbound.value = true
   try {
-    activeTab.value = 10
-    const res = await adminOpsApi.packageList({
-      current: 1,
-      size: 10,
-      status: 10,
-      searchType: 'tracking',
-      keyword: trackingNo,
-    } as any)
-    const records = res.data?.records || []
-    const found = records.find((x: any) => String(x.trackingNo || '').toLowerCase() === trackingNo.toLowerCase())
-      || records[0]
-    if (!found) {
-      ElMessage.error(`未找到待入库包裹：${trackingNo}`)
+    const { data } = await adminOpsApi.scanInbound({ trackingNo, warehouseCode: stationWarehouse.value, ...scope })
+    if (data.outcome === 'CONFIRM_RESTOCK') {
+      restockError.value = ''
+      restockPreview.value = { ...data.restock, trackingNo }
       return
     }
-    await openInbound(found, { autoCamera: true })
-    scanTrackingNo.value = ''
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '扫码查询失败')
+    scanResult.value = toInboundResult(trackingNo, data)
+    if (allocationErrors[data.outcome]) {
+      inboundScanner.value?.restore(trackingNo)
+      allocationNotice.value = allocationErrors[data.outcome]!
+    }
+    if (data.outcome === 'RECORDED') void loadList()
+  } catch {
+    scanResult.value = { trackingNo, title: '入库未确认', message: '请重新扫码核对。' }
   } finally {
-    scanLoading.value = false
+    scanningInbound.value = false
+    await nextTick()
+    focusInboundScanner()
   }
 }
 
-async function openInbound(item: any, options: { autoCamera?: boolean } = {}) {
+function focusInboundScanner() {
+  if (!inboundDialog.value && !restockPreview.value && !allocationNotice.value) inboundScanner.value?.focus()
+}
+
+function focusAfterAllocationNotice() {
+  if (!document.activeElement?.closest('.inbound-allocation')) focusInboundScanner()
+}
+
+async function confirmRestock() {
+  const preview = restockPreview.value
+  if (scanningInbound.value || !preview) return
+  if (preview.warehouseCode !== stationWarehouse.value) {
+    restockError.value = '请取消并切换到该包裹所在仓库，再扫码回库。'
+    return
+  }
+  const scope = scanScope()
+  if (!scope) {
+    restockError.value = allocationNotice.value
+    allocationNotice.value = ''
+    return
+  }
+  scanningInbound.value = true
+  restockError.value = ''
+  try {
+    const { data: slot } = await adminOpsApi.scanRestock(preview.taskId, {
+      trackingNo: preview.trackingNo, warehouseCode: stationWarehouse.value, ...scope,
+    })
+    scanResult.value = { trackingNo: preview.trackingNo, title: '回库成功', slot,
+      message: scope.shelfNo ? '使用指定库位' : scope.rowNo ? '已在所选货架分配库位' : scope.zoneCode ? '已在所选分区分配库位' : '已自动分配库位' }
+    restockPreview.value = undefined
+    void loadList()
+  } catch (error) {
+    restockError.value = error instanceof Error ? error.message : '回库未完成，请重试。'
+    if (/请重新选择/.test(restockError.value)) {
+      restockPreview.value = undefined
+      inboundScanner.value?.restore(preview.trackingNo)
+      allocationNotice.value = restockError.value
+    }
+  } finally {
+    scanningInbound.value = false
+  }
+}
+
+watch(stationWarehouse, async () => {
+  scanResult.value = null
+  await nextTick()
+  inboundScanner.value?.focus()
+})
+
+watch([scanningInbound, batchBusy, restockOpen], ([scanning, batching, confirming]) => {
+  station.locked = scanning || batching || confirming
+}, { flush: 'sync' })
+
+onUnmounted(() => { station.locked = false })
+
+watch(inboundDialog, async (open) => {
+  if (!open) {
+    await nextTick()
+    inboundScanner.value?.focus()
+  }
+})
+
+function openInbound(item: any) {
   inboundTarget.value = item
   inboundForm.value = {
     warehouseCode: item.warehouseCode || 'WH-A1',
     zoneCode: '',
     shelfNo: item.shelfNo || '',
     userId: item.userId,
-    goodsType: item.goodsType || item.goodsName || item.chineseName || '',
+    goodsType: item.goodsType || '',
     weight: item.receivedWeight || null,
-    autoWeight: null,
-    realtimeWeight: null,
     length: null, width: null, height: null,
     inboundRemark: '',
     preReportRemark: item.remark || '',
     isPrint: true,
-    forceOccupy: false,
   } as any
-  photoPreviewList.value = []
-  inboundPhotoReady.value = false
-  scaleConnected.value = false
-  scaleStatus.value = '电子秤接口已预留，当前未连接设备'
-  await loadFreeSlots()
-  if (!inboundForm.value.shelfNo) autoSelectFirstFreeSlot()
+  inboundPhoto.value = ''
+  inboundPhotoBusy.value = false
+  slotPanelOpen.value = false
   inboundDialog.value = true
-  if (options.autoCamera) {
-    await nextTick()
-    await openCamera('inbound')
-  }
+  void loadFreeSlots()
 }
 
-function openDetail(item: any) {
-  if (activeTab.value === -1) {
-    modifyTarget.value = item
-    modifyForm.value = {
-      status: item.status || 45,
-      shelfNo: item.shelfNo || '',
-      outboundType: item.outboundType || '',
-      outboundRemark: item.outboundRemark || '',
-      reason: '',
-    }
-    modifyPhotoList.value = parseImages(item.outboundImages).map((x, i) => ({ name: `outbound_${i + 1}.jpg`, dataUrl: x }))
-    modifyDialog.value = true
+async function handleInbound() {
+  if (!inboundTarget.value || inbounding.value || inboundPhotoBusy.value) return
+  if (!inboundForm.value.warehouseCode || !inboundForm.value.shelfNo) {
+    ElMessage.warning('请选择仓库和库位')
     return
   }
-  openInbound(item)
-}
-
-async function handleInbound(options: { silent?: boolean; refocusScan?: boolean } = {}) {
-  if (!inboundTarget.value) return
+  const weight = Number(inboundForm.value.weight)
+  if (!(weight > 0) || weight > 99999.999 || !/^\d+(?:\.\d{1,3})?$/.test(String(weight))) {
+    ElMessage.warning('请填写大于零的入库实重（kg，最多三位小数）')
+    return
+  }
+  if (!inboundPhoto.value) {
+    ElMessage.warning('请拍摄入库包裹和面单')
+    return
+  }
+  if (!inboundForm.value.goodsType) { ElMessage.warning('请选择货物类别'); return }
   inbounding.value = true
   try {
     await adminOpsApi.inboundPackage(inboundTarget.value.id, {
@@ -1191,145 +943,115 @@ async function handleInbound(options: { silent?: boolean; refocusScan?: boolean 
       shelfNo: inboundForm.value.shelfNo,
       userId: inboundForm.value.userId || undefined,
       goodsType: inboundForm.value.goodsType,
-      weight: inboundForm.value.weight || undefined,
+      weight,
       length: inboundForm.value.length || undefined,
       width: inboundForm.value.width || undefined,
       height: inboundForm.value.height || undefined,
       inboundRemark: inboundForm.value.inboundRemark || undefined,
       preReportRemark: inboundForm.value.preReportRemark || undefined,
       isPrint: inboundForm.value.isPrint,
-      forceOccupy: (inboundForm.value as any).forceOccupy || undefined,
-      photos: photoPreviewList.value.length > 0
-        ? photoPreviewList.value.map(p => p.dataUrl)
-        : undefined,
+      photos: [inboundPhoto.value],
     })
-    if (!options.silent) ElMessage.success('入库成功！')
-    inboundPhotoReady.value = false
-    inboundDialog.value = false
-    await loadList()
-    if (options.refocusScan) {
-      await nextTick()
-      scanInputRef.value?.focus()
-    }
+    ElMessage.success('入库成功！')
+    inboundDialog.value = false; await loadList()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '入库失败')
+    // 请求层已显示入库失败的具体原因。
   } finally { inbounding.value = false }
 }
 
 // ---------- 出库 / 提交打包申请 ----------
-function openOutbound(item: any, type: 'PICK' | 'MANUAL') {
-  outboundTarget.value = item
-  outboundType.value = type
-  outboundForm.value = { remark: '' }
-  outboundPhotoList.value = []
-  outboundDialog.value = true
-}
+const selectedPackages = computed(() => list.value.filter(item => selectedIds.value.includes(item.id)))
 
-async function handleOutbound() {
-  if (!outboundTarget.value) return
-  outing.value = true
-  try {
-    const payload = {
-      outboundType: outboundType.value,
-      remark: outboundForm.value.remark || undefined,
-      images: outboundPhotoList.value.length > 0
-        ? outboundPhotoList.value.map(p => p.dataUrl)
-        : undefined,
-    }
-    if (outboundType.value === 'PICK') {
-      await adminOpsApi.submitPickRequest({
-        parcelIds: [outboundTarget.value.id],
-        remark: outboundForm.value.remark || undefined,
-        images: outboundPhotoList.value.length > 0
-          ? outboundPhotoList.value.map(p => p.dataUrl)
-          : undefined,
-      })
-      ElMessage.success('已提交打包申请，包裹进入待拣货')
-      outboundDialog.value = false
-      await loadList()
-      await router.push({ path: '/admin/order-list', query: { status: 'PENDING_PICK' } })
-      return
-    } else {
-      await adminOpsApi.manualOutbound(outboundTarget.value.id, payload)
-      ElMessage.success('出库成功！包裹已标记为人工出库')
-    }
-    outboundDialog.value = false; await loadList()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '操作失败')
-  } finally { outing.value = false }
-}
-
-async function saveModify() {
-  if (!modifyTarget.value?.id) return
-  if (!modifyForm.value.reason) {
-    ElMessage.warning('请填写修改原因')
-    return
-  }
-  try {
-    await adminOpsApi.modifyOutbound(modifyTarget.value.id, {
-      status: modifyForm.value.status,
-      shelfNo: modifyForm.value.shelfNo || undefined,
-      outboundType: modifyForm.value.outboundType || undefined,
-      outboundRemark: modifyForm.value.outboundRemark || undefined,
-      outboundImages: modifyPhotoList.value.length ? modifyPhotoList.value.map(p => p.dataUrl) : undefined,
-      reason: modifyForm.value.reason,
-    })
-    ElMessage.success('修改成功')
-    modifyDialog.value = false
-    await loadList()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '修改失败')
-  }
-}
-
-// ---------- 批量操作 ----------
 async function batchInbound() {
-  if (!selectedIds.value.length) { ElMessage.warning('请先选择包裹'); return }
-  if (activeTab.value !== 10) { ElMessage.warning('请在待入库列表操作'); return }
+  if (batchBusy.value || scanningInbound.value || !stationWarehouse.value || !selectedPackages.value.length) return
+  const scope = scanScope()
+  if (!scope) return
+  const items = [...selectedPackages.value]
+  const warehouseCode = stationWarehouse.value
+  const warehouseLabel = stationWarehouses.value.find(warehouse => warehouse.code === warehouseCode)?.name || warehouseCode
+  batchBusy.value = true
   try {
-    await ElMessageBox.confirm(`批量入库选中的 ${selectedIds.value.length} 个包裹（使用默认参数）？`, '批量上架', { type: 'success' })
-    ElMessage.info('批量入库需逐个确认参数，请逐条点击"入库"按钮操作')
-  } catch {}
-}
-
-async function batchDelete() {
-  if (!selectedIds.value.length) { ElMessage.warning('请先选择包裹'); return }
-  try {
-    if (activeTab.value === -1) {
-      ElMessage.warning('已出库列表不支持批量删除，请使用单条状态回退')
-      return
+    await ElMessageBox.confirm(`请确认已收到这 ${items.length} 件实物。系统将在「${warehouseLabel}${scope.shelfNo ? ` / ${scope.shelfNo}` : scope.rowNo ? ` / ${scope.rowNo}` : scope.zoneCode ? ` / ${scope.zoneCode} 区` : ''}」逐件分配库位，优先使用客户指定的库位。`, '批量入库', {
+      type: 'warning', confirmButtonText: '确认入库', cancelButtonText: '取消', closeOnClickModal: false,
+    })
+    batchResults.value = []
+    for (const item of items) {
+      try {
+        const { data } = await adminOpsApi.queueInbound(item.id, warehouseCode, scope)
+        batchResults.value.push(toInboundResult(item.trackingNo, data))
+      } catch {
+        batchResults.value.push({ trackingNo: item.trackingNo, title: '入库未确认', message: '请核对当前状态。' })
+      }
     }
-    const { value } = await ElMessageBox.prompt(
-      `请输入批量删除原因（共 ${selectedIds.value.length} 件）`,
-      activeTab.value === 20 ? '批量删除（已入库将先进行后端校验）' : '批量删除',
-      { inputPlaceholder: '例如：重复录入/测试数据清理' }
-    )
-    await ElMessageBox.confirm('确认执行批量删除？关联订单/流程中的包裹将被拦截。', '请确认', { type: 'warning' })
-    await adminOpsApi.batchDeletePackages({ ids: selectedIds.value, reason: value || undefined, force: false })
-    ElMessage.success('删除成功')
-    selectedIds.value = []
+    batchResultVisible.value = true
     await loadList()
-  } catch (e: any) {
-    const msg = e?.response?.data?.message || e?.message || ''
-    if (msg && msg !== 'cancel') {
-      ElMessageBox.alert(String(msg), '删除失败', { type: 'error' })
-    }
+  } catch {
+    // Cancelled before processing.
+  } finally {
+    batchBusy.value = false
   }
 }
 
-async function batchRemark() {
-  if (!selectedIds.value.length) { ElMessage.warning('请先选择包裹'); return }
+async function batchDelete(row?: any) {
+  if (batchBusy.value || (!row && !selectedPackages.value.length)) return
+  const items = row ? [row] : [...selectedPackages.value]
+  batchBusy.value = true
   try {
-    const { value } = await ElMessageBox.prompt('请输入批量备注内容', '批量备注', { inputPlaceholder: '例如：入库前复核' })
-    await adminOpsApi.writeOperationLog({
-      operationType: 'PACKAGE_BATCH_REMARK',
-      targetType: 'BULK',
-      description: value || '',
-      extra: { parcelIds: selectedIds.value },
-    })
-    ElMessage.success('批量备注已记录')
+    const reason = await confirmDeletionWithReason(
+      `选中的 ${items.length} 件包裹`,
+      `快递单号：${items.map(item => item.trackingNo).join('、')}`,
+    )
+    await adminOpsApi.batchDeletePackages({ ids: items.map(item => item.id), reason, pendingOnly: true })
+    if (row) queueDetail.value = null
+    ElMessage.success('删除成功')
+    await loadList()
   } catch {
-    // cancelled
+    // Cancelled or reported by the request layer.
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+const singleEdit = ref<any>(null)
+async function confirmDiscard() {
+  return ElMessageBox.confirm('尚未保存本次填写的内容，确定放弃吗？','放弃修改', {
+    confirmButtonText:'放弃',cancelButtonText:'继续填写'
+  }).then(()=>true,()=>false)
+}
+async function closeCreate() {
+  if (creating.value) return
+  if ((createUserKw.value || Object.values(createForm.value).some(Boolean)) && !await confirmDiscard()) return
+  createDialog.value = false
+}
+async function closeEdit() {
+  if (batchBusy.value) return
+  if (batchEdit.value.value !== (singleEdit.value?.[batchEdit.value.field] || '') && !await confirmDiscard()) return
+  batchEditVisible.value = false
+}
+function fillEditValue() {
+  if (singleEdit.value) batchEdit.value.value = singleEdit.value[batchEdit.value.field] || ''
+}
+function openBatchEdit(row?:any) {
+  singleEdit.value = row || null
+  batchEdit.value = { field: 'goodsName', value: '' }
+  fillEditValue()
+  batchEditVisible.value = true
+}
+
+async function saveBatchEdit() {
+  const items = singleEdit.value ? [singleEdit.value] : selectedPackages.value
+  if (batchBusy.value || !items.length || !batchEdit.value.value) return
+  batchBusy.value = true
+  try {
+    await adminOpsApi.updatePendingPackages({ ids: items.map(item => item.id), ...batchEdit.value })
+    if (singleEdit.value) queueDetail.value = null
+    ElMessage.success('修改已保存')
+    batchEditVisible.value = false
+    await loadList()
+  } catch {
+    // The request layer reports the update error.
+  } finally {
+    batchBusy.value = false
   }
 }
 
@@ -1357,28 +1079,81 @@ function exportList() {
 function roleLabel(r: string) {
   return { ADMIN: '管理员', AGENT: '货代', USER: '普通用户' }[r] || r || '—'
 }
-function roleClass(r: string) {
-  return { ADMIN: 'badge-error', AGENT: 'badge-active', USER: 'badge-grey' }[r] || 'badge-grey'
-}
-function statusClass(s: number) {
-  if (s === 5) return 'badge-pending'
-  if (s === 10) return 'badge-active'
-  if (s === 20) return 'badge-success'
-  if (s >= 50) return 'badge-grey'
-  return 'badge-pending'
-}
 function formatDate(d: string) {
   if (!d) return '—'
-  return new Date(d).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return d.replace('T', ' ').slice(0, 16)
 }
 
 onMounted(() => {
+  void nextTick(() => inboundScanner.value?.focus())
+  if (typeof route.query.trackingNo === 'string') {
+    query.value.trackingNo = route.query.trackingNo
+    appliedQuery.value = { ...query.value }
+  }
   loadList()
-  window.addEventListener('keyup', handleInboundEnter)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('keyup', handleInboundEnter)
-  if (scanTimer) clearTimeout(scanTimer)
-  closeCamera()
 })
 </script>
+
+<style scoped>
+.inbound-scan-strip {
+  display: block;
+  container-type: inline-size;
+}
+.inbound-scan-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 27%);
+  align-items: stretch;
+  gap: .875rem;
+}
+.inbound-scan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .625rem;
+  min-width: 0;
+}
+.inbound-scan-actions .scan-controls { flex: 1 1 16rem; min-width: 0; }
+.inbound-scan-actions .scan-controls :deep(form > input) { width: 10rem; flex-basis: 8rem; }
+.inbound-allocation {
+  display: grid;
+  grid-template-columns: 6rem 5.75rem 6.75rem;
+  max-width: 100%;
+  flex: none;
+  align-items: center;
+  gap: .5rem;
+}
+.inbound-allocation select,
+.inbound-shelf { width: 100%; min-width: 0; }
+.inbound-allocation select { height: 2.5rem; }
+.inbound-shelf :deep(.el-autocomplete) { width: 100%; }
+.inbound-shelf :deep(.el-input__wrapper) {
+  height: 2.5rem;
+  border-radius: .5rem;
+  box-shadow: inset 0 0 0 1px #bcc8d5;
+}
+.inbound-shelf :deep(.el-input__wrapper.is-focus) {
+  box-shadow: inset 0 0 0 1px #005bbf;
+}
+.inbound-shelf :deep(.el-input__inner) { padding: 0; border: 0; box-shadow: none; }
+.inbound-scan-layout .scan-feedback {
+  min-height: 5rem;
+  min-width: 0;
+  padding: .75rem 1rem;
+}
+.inbound-scan-layout .result-slot {
+  flex: 0 0 auto;
+  max-width: 52%;
+}
+.inbound-result-title { font-size: 1.25rem; line-height: 1.3; }
+.inbound-result-code { font-size: 2rem; overflow-wrap: anywhere; }
+@container (max-width: 51rem) {
+  .inbound-scan-layout { grid-template-columns: minmax(0, 1fr); }
+}
+.inbound-customer { width: 9.5rem; }
+.inbound-customer :deep(.el-input__wrapper) { border-radius: .45rem; box-shadow: inset 0 0 0 1px #bdc9d9; }
+.inbound-customer :deep(.el-input__wrapper.is-focus) { box-shadow: inset 0 0 0 1px #005bbf; }
+.inbound-customer :deep(.el-input__inner) { border: 0; box-shadow: none; padding: 0; font-size: .8125rem; }
+.queue-table :is(th,td):first-child { text-align: center; }
+.queue-detail-button { padding: .375rem .4rem; border-radius: .375rem; }
+.queue-detail-button:hover { background: #eaf2ff; text-decoration: underline; }
+</style>

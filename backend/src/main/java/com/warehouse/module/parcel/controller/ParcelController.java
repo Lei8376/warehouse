@@ -25,10 +25,14 @@ public class ParcelController {
 
     @Operation(summary = "包裹预报", description = "录入国内快递单号，等待仓库扫码入库")
     @PostMapping("/forecast")
-    public Result<Void> forecast(@Valid @RequestBody ParcelForecastDTO dto) {
+    public Result<ParcelService.ForecastResult> forecast(@Valid @RequestBody ParcelForecastDTO dto) {
         Long userId = SecurityUtil.getCurrentUserId();
-        parcelService.forecast(userId, dto);
-        return Result.success();
+        return Result.success(parcelService.forecast(userId, dto));
+    }
+
+    @GetMapping("/available-slots")
+    public Result<java.util.List<ParcelService.AvailableSlot>> availableSlots() {
+        return Result.success(parcelService.availableSlots());
     }
 
     @Operation(summary = "我的包裹列表")

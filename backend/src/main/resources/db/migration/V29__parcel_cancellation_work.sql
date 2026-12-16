@@ -1,0 +1,30 @@
+ALTER TABLE parcel ADD COLUMN repack_no VARCHAR(64) NULL, ADD UNIQUE KEY uk_parcel_repack_no (repack_no);
+CREATE TABLE parcel_repack_prefix (prefix VARCHAR(8) PRIMARY KEY);
+CREATE TABLE parcel_cancellation (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    parcel_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    order_id BIGINT NULL,
+    order_no VARCHAR(64) NULL,
+    tracking_no VARCHAR(64) NOT NULL,
+    warehouse_code VARCHAR(64) NULL,
+    shelf_no VARCHAR(64) NULL,
+    box_no VARCHAR(100) NULL,
+    stage VARCHAR(20) NOT NULL,
+    action VARCHAR(20) NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    recipient VARCHAR(100) NULL,
+    phone VARCHAR(32) NULL,
+    address VARCHAR(500) NULL,
+    freight DECIMAL(12,2) NULL,
+    payment_reference VARCHAR(100) NULL,
+    paid_at DATETIME NULL,
+    return_tracking_no VARCHAR(100) NULL,
+    repack_no VARCHAR(64) NULL,
+    removed_at DATETIME NULL,
+    completed_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    operator_id BIGINT NULL,
+    KEY idx_cancellation_user (user_id,id),
+    KEY idx_cancellation_tracking (tracking_no)
+);

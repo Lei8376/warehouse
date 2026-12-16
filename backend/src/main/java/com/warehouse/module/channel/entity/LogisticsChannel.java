@@ -14,6 +14,17 @@ public class LogisticsChannel {
 
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String warehouseCodes;
+    private String restrictedFlags;
+    private String requiredFields;
+    private String transitDays;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal minWeightKg;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal longestSideCm;
+    private Integer customerVisible;
+    private Integer archived;
+
 
     @Schema(description = "渠道名称（展示用，如：中邮小包挂号）")
     private String name;
@@ -48,6 +59,7 @@ public class LogisticsChannel {
     private String postEcCompanyId;
 
     @Schema(description = "中邮API密钥（用于MD5签名）")
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String postApiSecret;
 
     @Schema(description = "中邮揽收机构编号（wh_code，如10000030）")

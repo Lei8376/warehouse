@@ -1,162 +1,126 @@
 <template>
-  <div class="p-10 max-w-6xl mx-auto animate-[fadeIn_0.3s_ease]">
-    <header class="page-header flex items-start justify-between">
-      <div>
-        <h2 class="page-title">数据字典</h2>
-        <p class="page-subtitle">管理系统全局配置与基础数据</p>
+  <SettingsShell title="基础数据" :loading="loading" @refresh="loadList">
+    <template #actions><button class="primary" @click="openCreate">新增{{label}}</button></template>
+    <template #search><form class="cfg-filter" @submit.prevent="keyword=search.trim()">
+      <input type="search" v-model="search" class="cfg-input w-72" placeholder="名称、英文名称或编码"/>
+      <button class="primary">查询</button><button type="button" @click="keyword=search=''">重置</button>
+    </form></template>
+    <div class="cfg-split">
+      <nav class="cfg-rail cfg-card"><button v-for="t in dictTypes" :key="t.code" :aria-pressed="currentType===t.code" @click="currentType=t.code;keyword=search='';loadList()">{{t.label}}</button></nav>
+      <ConfigTable :rows="filtered" :loading="loading" :width="640">
+        <template #head><th>{{label}}</th><th>编码</th><th>英文名称</th><th style="width:88px">排序</th><th style="width:130px">操作</th></template>
+        <template #default="{row:r}"><td :title="r.dictName" class="font-semibold">{{r.dictName}}</td><td :title="r.dictCode">{{r.dictCode}}</td><td :title="r.dictNameEn">{{r.dictNameEn||'—'}}</td><td>{{r.sortOrder}}</td>
+          <td><span v-if="r.isSystem" class="cfg-tag">系统预设</span><template v-else><button @click="openEdit(r)">修改</button><button class="danger" @click="deleteItem(r)">删除</button></template></td></template>
+      </ConfigTable>
+    </div>
+    <el-drawer v-model="dialog" class="cfg-drawer" size="min(480px,96vw)" :title="(editing ? '修改' : '新增')+label" :close-on-click-modal="false">
+      <div class="cfg-form">
+        <label class="wide">{{ form.dictType === 'COUNTRY' ? '两位国家代码 *' : '编码 *' }}<input v-model.trim="form.dictCode" :disabled="!!editing" :maxlength="form.dictType === 'COUNTRY' ? 2 : 50"/></label>
+        <label class="wide">名称 *<input v-model.trim="form.dictName" maxlength="100"/></label>
+        <label class="wide">英文名称<input v-model.trim="form.dictNameEn" maxlength="100"/></label>
+        <label>排序<input type="number" v-model.number="form.sortOrder"/></label>
       </div>
-      <button @click="openCreate" class="btn-primary flex items-center gap-2">
-        <span class="material-symbols-outlined text-base">add</span>新增条目
-      </button>
-    </header>
-
-    <!-- Type Tabs -->
-    <div class="flex flex-wrap gap-2 mb-6">
-      <button v-for="type in dictTypes" :key="type.code"
-        @click="currentType = type.code; loadList()"
-        :class="['px-4 py-2 rounded-xl text-sm font-bold transition-all',
-          currentType === type.code ? 'bg-primary text-white shadow-primary-sm' : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high']">
-        {{ type.label }}
-      </button>
-    </div>
-
-    <!-- Table -->
-    <div class="bg-surface-container-lowest rounded-3xl shadow-card overflow-hidden">
-      <table class="data-table">
-        <thead>
-          <tr><th>字典码</th><th>标签</th><th>排序</th><th>状态</th><th>操作</th></tr>
-        </thead>
-        <tbody>
-          <tr v-if="loading">
-            <td colspan="5" class="text-center py-12 text-outline">
-              <span class="material-symbols-outlined animate-spin text-3xl block mx-auto mb-2">progress_activity</span>
-            </td>
-          </tr>
-          <tr v-else-if="list.length === 0">
-            <td colspan="5" class="text-center py-12 text-outline">暂无数据</td>
-          </tr>
-          <tr v-for="item in list" :key="item.id">
-            <td class="font-mono text-sm font-bold text-primary">{{ item.dictCode }}</td>
-            <td class="font-bold text-on-surface">{{ item.dictLabel }}</td>
-            <td class="text-sm text-on-surface-variant">{{ item.sortOrder }}</td>
-            <td>
-              <span :class="['badge', item.enabled ? 'badge-success' : 'badge-grey']">
-                {{ item.enabled ? '启用' : '停用' }}
-              </span>
-            </td>
-            <td>
-              <div class="flex items-center gap-1">
-                <button @click="openEdit(item)" class="p-1.5 rounded-lg text-outline hover:text-primary hover:bg-primary/8 transition-colors">
-                  <span class="material-symbols-outlined text-sm">edit</span>
-                </button>
-                <button @click="deleteItem(item)" class="p-1.5 rounded-lg text-outline hover:text-error hover:bg-error-container/20 transition-colors">
-                  <span class="material-symbols-outlined text-sm">delete</span>
-                </button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Form Dialog -->
-    <div v-if="dialog" class="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4" @click.self="dialog = false">
-      <div class="bg-surface-container-lowest rounded-3xl p-8 w-full max-w-md shadow-primary-md">
-        <h3 class="font-bold text-on-surface text-xl mb-6">{{ editing ? '编辑' : '新增' }}字典条目</h3>
-        <div class="space-y-4">
-          <div class="space-y-1.5">
-            <label class="text-xs font-bold text-on-surface-variant">字典类型</label>
-            <select v-model="form.dictType" class="input-field">
-              <option v-for="t in dictTypes" :key="t.code" :value="t.code">{{ t.label }}</option>
-            </select>
-          </div>
-          <div class="grid grid-cols-2 gap-4">
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">字典码 *</label>
-              <input v-model="form.dictCode" type="text" class="input-field" placeholder="如：AU" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">显示标签 *</label>
-              <input v-model="form.dictLabel" type="text" class="input-field" placeholder="如：澳大利亚" />
-            </div>
-          </div>
-          <div class="space-y-1.5">
-            <label class="text-xs font-bold text-on-surface-variant">排序号</label>
-            <input v-model.number="form.sortOrder" type="number" class="input-field" placeholder="0" />
-          </div>
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" v-model="form.enabled" class="rounded text-primary" />
-            <span class="text-sm font-medium text-on-surface">启用</span>
-          </label>
-          <div class="flex gap-3 pt-2">
-            <button @click="handleSave" :disabled="saving" class="btn-primary flex-1">
-              {{ saving ? '保存中...' : '保存' }}
-            </button>
-            <button @click="dialog = false" class="btn-secondary px-6">取消</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+      <template #footer><el-button @click="dialog=false">取消</el-button><el-button type="primary" :loading="saving" @click="handleSave">保存</el-button></template>
+    </el-drawer>
+  </SettingsShell>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import request from '@/api/request'
+import SettingsShell from '../settings/SettingsShell.vue'
+import ConfigTable from '../settings/ConfigTable.vue'
+import { ref, onMounted, computed } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { dictApi, type DictItem } from '@/api/dict'
 
-const loading = ref(false), saving = ref(false)
-const dialog = ref(false), editing = ref(false)
+const loading = ref(false)
+const saving = ref(false)
+const dialog = ref(false)
+const editing = ref<number>()
 const currentType = ref('COUNTRY')
-const list = ref<any[]>([])
-const form = ref({ dictType: 'COUNTRY', dictCode: '', dictLabel: '', sortOrder: 0, enabled: true })
+const list = ref<DictItem[]>([])
+const emptyForm = () => ({ dictType: currentType.value, dictCode: '', dictName: '', dictNameEn: '', sortOrder: 0 })
+const form = ref(emptyForm())
+let requestVersion = 0
 
 const dictTypes = [
-  { code: 'COUNTRY', label: '目的国' },
-  { code: 'CARRIER', label: '承运商' },
-  { code: 'ABNORMAL_REASON', label: '异常原因' },
+  { code: 'COUNTRY', label: '国家 / 地区' },
+  { code: 'CARRIER', label: '国内快递公司' },
+  { code: 'ABNORMAL_TYPE', label: '问题件类型' },
+  { code: 'GOODS_CATEGORY', label: '商品分类' },
+  { code: 'CARGO_UNIT', label: '商品单位' },
+  { code: 'TRANSPORT_TYPE', label: '运输类型' },
   { code: 'CURRENCY', label: '币种' },
 ]
 
+const search=ref(''),keyword=ref('')
+const label=computed(()=>dictTypes.find(t=>t.code===currentType.value)?.label)
+const filtered=computed(()=>list.value.filter(r=>[r.dictCode,r.dictName,r.dictNameEn].join(' ').toLowerCase().includes(keyword.value.toLowerCase())))
 async function loadList() {
+  const version = ++requestVersion
   loading.value = true
+  list.value = []
   try {
-    const res = await request.get('/admin/dict/list', { params: { type: currentType.value } })
-    list.value = res.data || []
-  } finally { loading.value = false }
+    const { data } = await dictApi.list({ dictType: currentType.value })
+    if (version === requestVersion) list.value = data
+  } catch {
+    // The API client displays the error.
+  } finally {
+    if (version === requestVersion) loading.value = false
+  }
 }
 
 function openCreate() {
-  editing.value = false
-  Object.assign(form.value, { dictType: currentType.value, dictCode: '', dictLabel: '', sortOrder: 0, enabled: true })
+  editing.value = undefined
+  form.value = emptyForm()
   dialog.value = true
 }
 
-function openEdit(item: any) {
-  editing.value = true
-  Object.assign(form.value, item)
+function openEdit(item: DictItem) {
+  editing.value = item.id
+  form.value = { ...item, dictNameEn: item.dictNameEn || '' }
   dialog.value = true
 }
 
 async function handleSave() {
-  if (!form.value.dictCode || !form.value.dictLabel) { ElMessage.warning('请填写必要信息'); return }
+  const payload = { ...form.value }
+  if (payload.dictType === 'COUNTRY') {
+    payload.dictCode = payload.dictCode.toUpperCase()
+    if (!/^[A-Z]{2}$/.test(payload.dictCode)) {
+      ElMessage.warning('请输入两个英文字母作为国家代码，例如 CN')
+      return
+    }
+  }
+  if (!payload.dictCode || !payload.dictName) {
+    ElMessage.warning('请填写代码和名称')
+    return
+  }
   saving.value = true
   try {
-    if (editing.value) await request.put(`/admin/dict/${(form.value as any).id}`, form.value)
-    else await request.post('/admin/dict', form.value)
+    if (editing.value) await dictApi.update(editing.value, payload)
+    else await dictApi.create(payload)
+    currentType.value = payload.dictType
     ElMessage.success('保存成功')
     dialog.value = false
     await loadList()
-  } catch (e: any) { ElMessage.error(e?.response?.data?.message || '失败') }
-  finally { saving.value = false }
+  } catch {
+    // The API client displays the error.
+  } finally {
+    saving.value = false
+  }
 }
 
-async function deleteItem(item: any) {
+async function deleteItem(item: DictItem) {
   try {
-    await request.delete(`/admin/dict/${item.id}`)
+    const message = item.dictType === 'COUNTRY'
+      ? `移除「${item.dictName}」后，新地址将无法选择该地区，已保存的地址仍可使用。`
+      : `确认删除「${item.dictName}」？`
+    await ElMessageBox.confirm(message, '确认删除', { type: 'warning' })
+    await dictApi.delete(item.id)
     ElMessage.success('已删除')
     await loadList()
-  } catch { ElMessage.error('删除失败') }
+  } catch {
+    // Cancellation is expected. Request errors are displayed by the API client.
+  }
 }
 
 onMounted(loadList)

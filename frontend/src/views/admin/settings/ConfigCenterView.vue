@@ -1,249 +1,121 @@
 <template>
-  <div class="w-full p-4 md:p-6 animate-[fadeIn_0.3s_ease] space-y-4">
-    <header class="page-header">
-      <h2 class="page-title">配置中心</h2>
-      <p class="page-subtitle">箱子管理 / 线路管理 / 打包服务费 / 保险配置</p>
-    </header>
-
-    <div class="flex gap-2 flex-wrap">
-      <button v-for="t in tabs" :key="t.value" class="px-4 py-2 rounded-xl text-sm font-bold"
-        :class="activeTab===t.value?'bg-primary text-white':'bg-surface-container text-on-surface-variant'"
-        @click="switchTab(t.value)">
-        {{ t.label }}
-      </button>
-    </div>
-
-    <div class="bg-surface-container-lowest rounded-2xl p-4 shadow-card flex gap-2 flex-wrap">
-      <el-input v-model="keyword" placeholder="名称/线路搜索" class="w-72" />
-      <el-button type="primary" @click="loadList">搜索</el-button>
-      <el-button @click="openCreate">新增</el-button>
-    </div>
-
-    <div class="bg-surface-container-lowest rounded-3xl shadow-card overflow-hidden p-4">
-      <el-table :data="rows" border>
-        <template v-if="activeTab==='BOX'">
-          <el-table-column prop="id" label="ID" min-width="70" />
-          <el-table-column prop="boxName" label="箱子名称" min-width="140" />
-          <el-table-column prop="length" label="长(cm)" min-width="90" />
-          <el-table-column prop="width" label="宽(cm)" min-width="90" />
-          <el-table-column prop="height" label="高(cm)" min-width="90" />
-          <el-table-column prop="price" label="箱子价格" min-width="100" />
-          <el-table-column prop="createdAt" label="创建时间" min-width="170" />
-        </template>
-        <template v-else-if="activeTab==='SERVICE'">
-          <el-table-column prop="id" label="ID" min-width="70" />
-          <el-table-column prop="name" label="费用名称" min-width="180" />
-          <el-table-column prop="price" label="费用金额" min-width="100" />
-          <el-table-column prop="createdAt" label="创建时间" min-width="170" />
-        </template>
-        <template v-else-if="activeTab==='INSURANCE'">
-          <el-table-column prop="name" label="保险名称" min-width="140" />
-          <el-table-column label="保险类型" min-width="120">
-            <template #default="{ row }">{{ row.insuranceType==='FIXED'?'固定金额':'比例设置' }}</template>
-          </el-table-column>
-          <el-table-column prop="percent" label="保险比例" min-width="110" />
-          <el-table-column prop="fixedAmount" label="固定金额" min-width="110" />
-          <el-table-column prop="maxAmount" label="保险金额上限" min-width="120" />
-          <el-table-column prop="description" label="保险说明" min-width="180" />
-          <el-table-column prop="createdAt" label="创建时间" min-width="170" />
-        </template>
-        <template v-else>
-          <el-table-column prop="id" label="ID" min-width="70" />
-          <el-table-column prop="routeName" label="路线名称" min-width="140" />
-          <el-table-column prop="regionId" label="地区" min-width="90" />
-          <el-table-column prop="expressId" label="快递" min-width="90" />
-          <el-table-column prop="billingMethod" label="计费方式" min-width="110" />
-          <el-table-column prop="pricingScope" label="线路类型" min-width="110" />
-          <el-table-column prop="weightLimit" label="限重" min-width="90" />
-          <el-table-column prop="sortOrder" label="排序" min-width="80" />
-        </template>
-        <el-table-column label="状态" min-width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.enabled===1?'success':'info'">{{ row.enabled===1?'启用':'禁用' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" min-width="280" fixed="right">
-          <template #default="{ row }">
-            <div class="flex gap-1">
-              <el-button size="small" @click="openEdit(row)">修改</el-button>
-              <el-button v-if="activeTab==='ROUTE'" size="small" @click="copyRoute(row)">复制</el-button>
-              <el-button size="small" @click="toggleRow(row)">{{ row.enabled===1?'禁用':'启用' }}</el-button>
-              <el-button size="small" type="danger" plain @click="deleteRow(row)">删除</el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
-
-    <el-dialog v-model="dialogVisible" :title="`${editing?.id?'修改':'新增'}${tabs.find(t=>t.value===activeTab)?.label}`" width="760px">
-      <div v-if="activeTab==='BOX'" class="grid grid-cols-2 gap-3">
-        <el-input v-model="editing.boxName" placeholder="箱子名称" />
-        <el-input-number v-model="editing.price" :min="0" :precision="2" placeholder="价格" />
-        <el-input-number v-model="editing.length" :min="0" :precision="2" placeholder="长" />
-        <el-input-number v-model="editing.width" :min="0" :precision="2" placeholder="宽" />
-        <el-input-number v-model="editing.height" :min="0" :precision="2" placeholder="高" />
-        <el-switch v-model="editing.enabled" :active-value="1" :inactive-value="0" />
+  <SettingsShell title="业务设置" v-model:tab="tab" :tabs="Object.keys(rules)" @refresh="load">
+    <template #actions><span v-if="!auth.isAdmin" class="cfg-scope">仅管理员可修改</span></template>
+    <section class="cfg-panel">
+      <div v-if="tab==='入库设置'" class="cfg-row">
+        <div><h3>包裹签收</h3><p class="cfg-note">关闭后，现有待签收包裹和新预报都会直接进入待入库。</p></div>
+        <el-switch aria-label="包裹签收" :model-value="workflow.packageSignEnabled===true" :disabled="!auth.isAdmin||workflow.packageSignEnabled===null" :loading="saving" @change="change(Boolean($event),true)"/>
       </div>
-      <div v-else-if="activeTab==='ROUTE'" class="space-y-4">
-        <div class="border rounded-xl p-3">
-          <p class="text-sm font-bold mb-2">基本信息</p>
-          <div class="grid grid-cols-2 gap-3">
-            <el-input v-model="editing.routeName" placeholder="路线名称" />
-            <el-input-number v-model="editing.regionId" :min="0" placeholder="地区ID" />
-            <el-input-number v-model="editing.expressId" :min="0" placeholder="快递ID" />
-            <el-input-number v-model="editing.defaultCostChannelId" :min="0" placeholder="默认成本渠道ID" />
-            <el-input-number v-model="editing.weightLimit" :min="0" :precision="2" placeholder="限重kg" />
-            <el-input-number v-model="editing.sortOrder" :min="0" placeholder="排序" />
-            <el-switch v-model="editing.isGroupRoute" :active-value="1" :inactive-value="0" active-text="拼团线路" />
-            <el-switch v-model="editing.isRecommended" :active-value="1" :inactive-value="0" active-text="推荐线路" />
-            <el-switch v-model="editing.enabled" :active-value="1" :inactive-value="0" active-text="启用状态" />
-          </div>
-        </div>
-        <div class="border rounded-xl p-3">
-          <p class="text-sm font-bold mb-2">计费规则</p>
-          <div class="grid grid-cols-2 gap-3">
-            <el-select v-model="editing.pricingScope"><el-option label="件包计费" value="PACKAGE"/><el-option label="订单计费" value="ORDER"/></el-select>
-            <el-select v-model="editing.freightCalcMode"><el-option label="MODE1" value="MODE1"/><el-option label="MODE2" value="MODE2"/><el-option label="MODE3" value="MODE3"/></el-select>
-            <el-input-number v-model="editing.volumeWeightFactor" :min="1" :precision="2" placeholder="体积重系数" />
-            <el-select v-model="editing.billingMethod"><el-option label="FIRST_WEIGHT" value="FIRST_WEIGHT"/><el-option label="RANGE" value="RANGE"/><el-option label="VOLUME" value="VOLUME"/><el-option label="DENSITY" value="DENSITY"/></el-select>
-            <el-select v-model="editing.roundingUnit"><el-option :value="0.1" label="0.1"/><el-option :value="0.5" label="0.5"/><el-option :value="1" label="1"/></el-select>
-            <el-input-number v-model="editing.firstWeightPrice" :min="0" :precision="2" placeholder="首重价" />
-            <el-input-number v-model="editing.firstWeightGram" :min="0" placeholder="首重克数" />
-            <el-input-number v-model="editing.additionalGram" :min="1" placeholder="续重克数" />
-            <el-input-number v-model="editing.additionalPrice" :min="0" :precision="2" placeholder="续重价格" />
-          </div>
-        </div>
-        <div class="border rounded-xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <p class="text-sm font-bold">区间价格表</p>
-            <el-button size="small" @click="addRangeRow">增加</el-button>
-          </div>
-          <el-table :data="editing.priceRanges" border>
-            <el-table-column label="开始重量" min-width="120">
-              <template #default="{ row }"><el-input-number v-model="row.startWeight" :min="0" :precision="2" /></template>
-            </el-table-column>
-            <el-table-column label="结束重量" min-width="120">
-              <template #default="{ row }"><el-input-number v-model="row.endWeight" :min="0" :precision="2" /></template>
-            </el-table-column>
-            <el-table-column label="类型" min-width="120">
-              <template #default="{ row }"><el-input v-model="row.type" /></template>
-            </el-table-column>
-            <el-table-column label="价格" min-width="120">
-              <template #default="{ row }"><el-input-number v-model="row.price" :min="0" :precision="2" /></template>
-            </el-table-column>
-            <el-table-column label="操作" min-width="80">
-              <template #default="{ $index }"><el-button size="small" type="danger" plain @click="removeRangeRow($index)">删除</el-button></template>
-            </el-table-column>
-          </el-table>
-        </div>
-        <div class="border rounded-xl p-3">
-          <p class="text-sm font-bold mb-2">附加费用（预留）</p>
-          <div class="grid grid-cols-3 gap-3">
-            <el-input placeholder="偏远附加费配置（预留）" disabled />
-            <el-input placeholder="超重附加费配置（预留）" disabled />
-            <el-input placeholder="超长附加费配置（预留）" disabled />
-          </div>
+      <div v-if="tab==='出库设置'" class="cfg-row">
+        <div><h3>封箱照片必填</h3><p class="cfg-note">启用后，仓库须为每个成品箱上传照片才能完成打包。</p></div>
+        <el-switch aria-label="封箱照片必填" :model-value="pack===true" :disabled="!auth.isAdmin||pack===undefined" :loading="saving" @change="change(Boolean($event),false)"/>
+      </div>
+      <div v-if="tab === '出库设置'" class="cfg-row">
+        <div><h3>拍照快捷键</h3><p class="cfg-note">仅用于仓库拍照。摄像头就绪后，按下并松开已设置的按键即可拍摄。进入打包、确认复称仍使用 Enter。</p></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="cfg-tag" aria-label="当前拍照快捷键">{{ workflow.photoShortcut ? workflow.photoShortcutLabel : '读取设置中' }}</span>
+          <el-button v-if="auth.isAdmin" :disabled="!workflow.photoShortcut" @click="openRecorder">录入快捷键</el-button>
         </div>
       </div>
-      <div v-else-if="activeTab==='SERVICE'" class="grid grid-cols-2 gap-3">
-        <el-input v-model="editing.name" placeholder="服务费名称" />
-        <el-input-number v-model="editing.price" :min="0" :precision="2" placeholder="价格" />
-        <el-switch v-model="editing.enabled" :active-value="1" :inactive-value="0" />
-      </div>
-      <div v-else class="grid grid-cols-2 gap-3">
-        <el-input v-model="editing.name" placeholder="保险名称" />
-        <el-select v-model="editing.insuranceType"><el-option label="PERCENT" value="PERCENT"/><el-option label="FIXED" value="FIXED"/></el-select>
-        <el-input-number v-model="editing.percent" :min="0" :precision="4" placeholder="比例(0~1)" />
-        <el-input-number v-model="editing.fixedAmount" :min="0" :precision="2" placeholder="固定金额" />
-        <el-input-number v-model="editing.maxAmount" :min="0" :precision="2" placeholder="封顶金额" />
-        <el-input v-model="editing.description" placeholder="说明" />
-        <el-switch v-model="editing.enabled" :active-value="1" :inactive-value="0" />
-      </div>
+      <div v-for="r in rules[tab]" :key="r[0]" class="cfg-row"><div><h3>{{r[0]}}</h3><p class="cfg-note">{{r[1]}}</p></div><span class="cfg-tag whitespace-nowrap">固定规则</span></div>
+    </section>
+    <el-dialog v-model="recording" title="录入拍照快捷键" width="min(420px, 92vw)"
+      :close-on-click-modal="false" :close-on-press-escape="!shortcutSaving"
+      :show-close="!shortcutSaving" @opened="shortcutInput?.focus()">
+      <label class="block">
+        在下方按下要录入的单键或组合键
+        <input ref="shortcutInput" readonly class="cfg-input mt-2 w-full"
+          aria-label="按键录入" :value="recordedKey ? formatPhotoShortcut(recordedKey) : ''"
+          placeholder="例如空格或 Ctrl + 空格" @keydown="recordKeyDown" @keyup="recordKeyUp" @blur="pendingKey = undefined" />
+      </label>
+      <p class="cfg-note mt-2" aria-live="polite">{{ recordMessage }}</p>
       <template #footer>
-        <el-button @click="dialogVisible=false">取消</el-button>
-        <el-button type="primary" @click="save">保存</el-button>
+        <el-button :disabled="shortcutSaving" @click="recording = false">取消</el-button>
+        <el-button type="primary" :disabled="!recordedKey" :loading="shortcutSaving" @click="saveShortcut">保存快捷键</el-button>
       </template>
     </el-dialog>
-  </div>
+  </SettingsShell>
 </template>
-
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { adminOpsApi } from '@/api/adminOps'
+import {onMounted,ref} from 'vue'
+import {ElMessage,ElMessageBox} from 'element-plus'
+import SettingsShell from './SettingsShell.vue'
+import {useWarehouseWorkflowStore} from '@/store/warehouseWorkflow'
+import {useAuthStore} from '@/store/auth'
+import request from '@/api/request'
+import { formatPhotoShortcut, isPhotoShortcutModifier, photoShortcutBaseKey, readPhotoShortcut } from '@/utils/photoShortcut'
+const tab=ref('入库设置'),workflow=useWarehouseWorkflowStore(),auth=useAuthStore(),saving=ref(false),pack=ref<boolean>()
+const rules:Record<string,string[][]>={
+  入库设置:[['库位分配','扫码入库时未指定库位，系统分配空闲库位。'],['问题件','未处理的问题件无法发起拣货。']],
+  出库设置:[['拣货下架','确认拣货后释放原库位。'],['封箱测量','按箱记录实际重量和长、宽、高，完成打包后进入报价。']],
+  付款设置:[['运费报价','报价后等待客户付款，确认到账后才能创建正式运单。'],['发货限制','未确认到账的订单禁止发货。']],
+  退货设置:[['退货寄出','填写运费、确认收款后，登记退货快递单号并确认发货。'],['重新入库','已拣货包裹需扫码回库，重新分配库位。']]
+}
+const shortcutSaving = ref(false)
+const recording = ref(false)
+const shortcutInput = ref<HTMLInputElement>()
+const recordedKey = ref<string>()
+const recordMessage = ref('')
+let pendingKey: { shortcut: string; base: string } | undefined
 
-const tabs = [
-  { label: '箱子管理', value: 'BOX' },
-  { label: '线路管理', value: 'ROUTE' },
-  { label: '打包服务费', value: 'SERVICE' },
-  { label: '保险配置', value: 'INSURANCE' },
-]
-const activeTab = ref('BOX')
-const keyword = ref('')
-const rows = ref<any[]>([])
-const dialogVisible = ref(false)
-const editing = ref<any>({})
-
-function switchTab(tab: string) {
-  activeTab.value = tab
-  loadList()
-}
-async function loadList() {
-  if (activeTab.value === 'BOX') rows.value = (await adminOpsApi.boxSpecList({ keyword: keyword.value })).data || []
-  else if (activeTab.value === 'ROUTE') rows.value = ((await adminOpsApi.shippingRouteList({ keyword: keyword.value })).data || []).map((x: any) => ({ ...(x.route || {}), priceRanges: x.priceRanges || [] }))
-  else if (activeTab.value === 'SERVICE') rows.value = (await adminOpsApi.packServiceFeeList({ keyword: keyword.value })).data || []
-  else rows.value = (await adminOpsApi.insuranceConfigList({ keyword: keyword.value })).data || []
-}
-function openCreate() {
-  editing.value = activeTab.value === 'ROUTE'
-    ? { pricingScope: 'PACKAGE', freightCalcMode: 'MODE1', billingMethod: 'FIRST_WEIGHT', volumeWeightFactor: 6000, roundingUnit: 0.1, firstWeightPrice: 0, firstWeightGram: 0, additionalGram: 100, additionalPrice: 0, enabled: 1, isGroupRoute: 0, isRecommended: 0, priceRanges: [] }
-    : { enabled: 1 }
-  dialogVisible.value = true
-}
-function openEdit(row: any) {
-  editing.value = { ...row }
-  if (activeTab.value === 'ROUTE') editing.value.priceRanges = [...(row.priceRanges || [])]
-  dialogVisible.value = true
-}
-async function save() {
-  if (activeTab.value === 'BOX') await adminOpsApi.saveBoxSpec(editing.value)
-  else if (activeTab.value === 'ROUTE') await adminOpsApi.saveShippingRoute({ ...editing.value, priceRanges: editing.value.priceRanges || [] })
-  else if (activeTab.value === 'SERVICE') await adminOpsApi.savePackServiceFee(editing.value)
-  else await adminOpsApi.saveInsuranceConfig(editing.value)
-  dialogVisible.value = false
-  ElMessage.success('保存成功')
-  loadList()
-}
-async function toggleRow(row: any) {
-  const enabled = row.enabled === 1 ? 0 : 1
-  if (activeTab.value === 'BOX') await adminOpsApi.toggleBoxSpec(row.id, enabled)
-  else if (activeTab.value === 'ROUTE') await adminOpsApi.toggleShippingRoute(row.id, enabled)
-  else if (activeTab.value === 'SERVICE') await adminOpsApi.togglePackServiceFee(row.id, enabled)
-  else await adminOpsApi.toggleInsuranceConfig(row.id, enabled)
-  ElMessage.success('状态已更新')
-  loadList()
-}
-async function deleteRow(row: any) {
-  if (activeTab.value === 'BOX') await adminOpsApi.deleteBoxSpec(row.id)
-  else if (activeTab.value === 'ROUTE') await adminOpsApi.deleteShippingRoute(row.id)
-  else if (activeTab.value === 'SERVICE') await adminOpsApi.deletePackServiceFee(row.id)
-  else await adminOpsApi.deleteInsuranceConfig(row.id)
-  ElMessage.success('删除成功')
-  loadList()
-}
-function addRangeRow() {
-  if (!editing.value.priceRanges) editing.value.priceRanges = []
-  editing.value.priceRanges.push({ startWeight: 0, endWeight: 0, type: 'RANGE', price: 0 })
-}
-function removeRangeRow(index: number | string) {
-  editing.value.priceRanges.splice(Number(index), 1)
-}
-async function copyRoute(row: any) {
-  const payload = { ...row, id: null, routeName: `${row.routeName || ''}-复制`, priceRanges: row.priceRanges || [] }
-  await adminOpsApi.saveShippingRoute(payload)
-  ElMessage.success('线路已复制')
-  loadList()
+function openRecorder() {
+  pendingKey = undefined
+  recordedKey.value = undefined
+  recordMessage.value = '支持常用单键和组合键。录入后点击保存。'
+  recording.value = true
 }
 
-onMounted(loadList)
+function recordKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape' || event.key === 'Tab') return
+  event.preventDefault()
+  event.stopPropagation()
+  if (shortcutSaving.value || event.repeat) return
+  const shortcut = readPhotoShortcut(event)
+  pendingKey = shortcut ? { shortcut, base: photoShortcutBaseKey(event) } : undefined
+  if (!shortcut && !isPhotoShortcutModifier(event)) recordMessage.value = '这个按键无法录入，请试试其他按键。'
+}
+
+function recordKeyUp(event: KeyboardEvent) {
+  if (event.key === 'Escape' || event.key === 'Tab') return
+  event.preventDefault()
+  event.stopPropagation()
+  if (pendingKey && photoShortcutBaseKey(event) === pendingKey.base) {
+    recordedKey.value = pendingKey.shortcut
+    pendingKey = undefined
+    recordMessage.value = '已识别，可以保存或重新按键。'
+  }
+}
+
+async function load() {
+  await Promise.allSettled([
+    workflow.loadPackageSign(),
+    workflow.loadPhotoShortcut(),
+    request.get('/admin/ops/config/photos').then(({ data }) => { pack.value = data.pack }),
+  ])
+}
+
+async function saveShortcut() {
+  if (!recordedKey.value || shortcutSaving.value) return
+  shortcutSaving.value = true
+  try {
+    await workflow.setPhotoShortcut(recordedKey.value)
+    recording.value = false
+    ElMessage.success('拍照快捷键已保存')
+  } catch {
+    recordMessage.value = '保存失败，请重试。'
+  } finally {
+    shortcutSaving.value = false
+  }
+}
+async function change(enabled:boolean,sign:boolean){
+  if(saving.value)return
+  saving.value=true
+  try{
+    if(!enabled && !await ElMessageBox.confirm(sign?'现有待签收包裹会转为待入库，重新开启仅影响新预报。':'关闭后可不拍照完成封箱。','确认关闭',{type:'warning'}).catch(()=>false))return
+    if(sign)await workflow.setPackageSign(enabled)
+    else pack.value=(await request.put('/admin/ops/config/photos',{pack:enabled})).data.pack
+    ElMessage.success('设置已生效')
+  }finally{saving.value=false}
+}
+onMounted(load)
 </script>

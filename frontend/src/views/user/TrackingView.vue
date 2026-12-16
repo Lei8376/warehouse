@@ -1,137 +1,134 @@
 <template>
-  <div class="p-10 max-w-4xl mx-auto animate-[fadeIn_0.3s_ease]">
-    <header class="page-header">
-      <h2 class="page-title">物流查询</h2>
-      <p class="page-subtitle">实时追踪您包裹的物流状态</p>
-    </header>
-
-    <!-- Search -->
-    <div class="card mb-8">
-      <div class="flex gap-3">
-        <div class="relative flex-1">
-          <span class="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-outline">search</span>
-          <input v-model="trackingNo" @keyup.enter="search" type="text" placeholder="输入运单号或快递单号"
-            class="input-field pl-11" />
-        </div>
-        <button @click="search" :disabled="loading" class="btn-primary flex items-center gap-2 px-6">
-          <span class="material-symbols-outlined text-base">track_changes</span>查询
+  <div class="mx-auto max-w-5xl space-y-4 p-4 md:p-6">
+    <header><h2 class="text-2xl font-bold">物流查询</h2><p class="text-sm text-outline">查看自己的已发货订单。</p></header>
+    <div class="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+      <section class="card space-y-3">
+        <label class="block text-sm">搜索订单号或国际运单号
+          <input v-model.trim="keyword" class="input-field mt-1 w-full" type="search" />
+        </label>
+        <p v-if="listLoading" role="status">加载订单中…</p>
+        <p v-else-if="listFailed">暂时无法读取运单。 <button class="text-primary" @click="loadSummary">重试</button></p>
+        <p v-else-if="!filtered.length">{{ keyword ? '没有匹配的运单' : '暂无已发货订单' }}</p>
+        <button v-for="item in filtered" :key="item.orderId" type="button"
+          :aria-pressed="selected?.orderId === item.orderId"
+          :class="['block w-full rounded-lg px-3 py-2 text-left text-sm', selected?.orderId === item.orderId ? 'bg-primary/10' : 'bg-surface-container-low']"
+          @click="selectOrder(item.orderId)">
+          <span class="block break-all font-mono font-bold">{{ item.orderNo }}</span>
+          <span class="block break-all text-outline">{{ item.internationalNo || '国际运单号待同步' }}</span>
         </button>
-      </div>
-    </div>
+      </section>
 
-    <!-- Empty -->
-    <div v-if="!result && !loading" class="text-center py-20">
-      <div class="w-20 h-20 bg-primary/5 rounded-full flex items-center justify-center mx-auto mb-4">
-        <span class="material-symbols-outlined text-4xl text-primary/40">local_shipping</span>
-      </div>
-      <p class="font-bold text-on-surface">输入运单号开始查询</p>
-      <p class="text-sm text-outline mt-1">支持集运单号和国内快递单号</p>
-    </div>
-
-    <!-- Loading -->
-    <div v-if="loading" class="text-center py-16">
-      <span class="material-symbols-outlined text-4xl text-primary animate-spin block mb-3">progress_activity</span>
-      <p class="text-outline">查询中...</p>
-    </div>
-
-    <!-- Result -->
-    <div v-if="result" class="space-y-6">
-      <!-- Order Info Card -->
-      <div class="card">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <p class="text-xs text-outline uppercase tracking-wider mb-1">运单号</p>
-            <p class="text-2xl font-black text-on-surface font-mono">{{ result.shipmentNo }}</p>
-          </div>
-          <span :class="['badge text-sm px-4 py-2', statusClass(result.status)]">
-            {{ statusLabel(result.status) }}
-          </span>
-        </div>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
-          <div class="p-3 bg-surface-container-low rounded-xl">
-            <p class="text-[10px] text-outline mb-1">目的地</p>
-            <p class="font-bold text-sm text-on-surface">{{ result.destCountry || '—' }}</p>
-          </div>
-          <div class="p-3 bg-surface-container-low rounded-xl">
-            <p class="text-[10px] text-outline mb-1">计费重</p>
-            <p class="font-bold text-sm text-on-surface">{{ result.billingWeight ? result.billingWeight + ' kg' : '—' }}</p>
-          </div>
-          <div class="p-3 bg-surface-container-low rounded-xl">
-            <p class="text-[10px] text-outline mb-1">运费</p>
-            <p class="font-bold text-sm text-primary">{{ result.totalAmount ? '¥ ' + result.totalAmount : '—' }}</p>
-          </div>
-          <div class="p-3 bg-surface-container-low rounded-xl">
-            <p class="text-[10px] text-outline mb-1">渠道</p>
-            <p class="font-bold text-sm text-on-surface">{{ result.channelName || '—' }}</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Timeline -->
-      <div class="card">
-        <div class="section-label"><h3 class="section-title">物流轨迹</h3></div>
-        <div v-if="!result.events?.length" class="text-center py-8 text-outline text-sm">暂无轨迹信息</div>
-        <div class="relative pl-8 space-y-0">
-          <div v-for="(event, i) in result.events" :key="i" class="relative pb-6 last:pb-0">
-            <!-- Timeline Line -->
-            <div v-if="(i as number) < (result.events.length as number) - 1"
-              class="absolute left-[-20px] top-6 bottom-0 w-0.5 bg-surface-container-high"></div>
-            <!-- Dot -->
-            <div :class="['absolute left-[-26px] top-1.5 w-3 h-3 rounded-full border-2 border-white',
-              i === 0 ? 'bg-primary shadow-sm shadow-primary/30' : 'bg-outline']"></div>
-            <div :class="['p-4 rounded-2xl', i === 0 ? 'bg-primary/5 border border-primary/10' : 'bg-surface-container-low']">
-              <p :class="['font-bold text-sm', i === 0 ? 'text-primary' : 'text-on-surface']">{{ event.description }}</p>
-              <p class="text-xs text-outline mt-1">{{ event.location }} · {{ formatDate(event.eventTime) }}</p>
+      <section class="card space-y-3">
+        <p v-if="detailLoading" role="status">加载物流轨迹中…</p>
+        <p v-else-if="detailFailed" role="alert">暂时无法查看此订单的物流。 <button class="text-primary" @click="loadDetails">重试</button></p>
+        <p v-else-if="!selected">从左侧选择一张已发货订单。</p>
+        <template v-else>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="font-bold">{{ selected.orderNo }}</h3>
+              <p class="break-all text-sm">国际运单号 {{ selected.internationalNo || '待同步' }}</p>
+              <p v-if="selected.carrier" class="text-sm text-outline">{{ selected.carrier }}</p>
             </div>
+            <button v-if="selected.shipperHawbCode" type="button" class="btn-secondary px-3 py-2 text-sm"
+              :disabled="syncing" @click="refreshTracking">{{ syncing ? '刷新中…' : '刷新轨迹' }}</button>
           </div>
-        </div>
-      </div>
+          <p v-if="selected.trackSyncedAt" class="text-xs text-outline">同步于 {{ date(selected.trackSyncedAt) }}</p>
+          <p v-if="!selected.trackList?.length" class="rounded-lg bg-surface-container-low p-3 text-sm">暂无承运商轨迹。</p>
+          <ol v-else class="space-y-2" aria-label="运输轨迹">
+            <li v-for="(event, index) in selected.trackList" :key="index" class="rounded-lg bg-surface-container-low p-3 text-sm">
+              <p class="font-medium">{{ event.trackContent || event.trackStatus }}</p>
+              <p class="text-xs text-outline">{{ [date(event.trackTime), event.trackArea].filter(Boolean).join(' · ') }}</p>
+            </li>
+          </ol>
+        </template>
+      </section>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { trackingApi } from '@/api/tracking'
 
-const route = useRoute()
-const loading = ref(false)
-const trackingNo = ref('')
-const result = ref<any>(null)
+interface Trajectory {
+  orderId: number
+  orderNo: string
+  internationalNo?: string
+  shipperHawbCode?: string
+  carrier?: string
+  trackSyncedAt?: string
+  trackList?: { trackTime?: string; trackArea?: string; trackContent?: string; trackStatus?: string }[]
+}
 
-onMounted(() => {
-  if (route.query.no) {
-    trackingNo.value = route.query.no as string
-    search()
-  }
+const route = useRoute()
+const router = useRouter()
+const orders = ref<Trajectory[]>([])
+const selected = ref<Trajectory>()
+const keyword = ref('')
+const listLoading = ref(false)
+const listFailed = ref(false)
+const detailLoading = ref(false)
+const detailFailed = ref(false)
+const syncing = ref(false)
+let detailRequest = 0
+const filtered = computed(() => {
+  const term = keyword.value.toLowerCase()
+  return orders.value.filter(order => order.orderNo?.toLowerCase().includes(term) || order.internationalNo?.toLowerCase().includes(term))
 })
 
-async function search() {
-  if (!trackingNo.value) return
-  loading.value = true
-  result.value = null
+async function loadSummary() {
+  listLoading.value = true
+  listFailed.value = false
   try {
-    const res = await trackingApi.query(trackingNo.value)
-    result.value = res.data
-  } catch (e: any) {
-    ElMessage.error('未找到相关物流信息')
+    const response = await trackingApi.mySummary()
+    orders.value = Array.isArray(response.data) ? response.data : []
+  } catch {
+    listFailed.value = true
   } finally {
-    loading.value = false
+    listLoading.value = false
   }
 }
 
-function statusLabel(s: string) {
-  const m: Record<string, string> = { PENDING: '待处理', IN_TRANSIT: '运输中', DELIVERED: '已签收', ABNORMAL: '异常' }
-  return m[s] || s
+function selectOrder(id: number) {
+  if (String(route.query.orderId) === String(id)) loadDetails()
+  else router.replace({ path: route.path, query: { orderId: id } })
 }
-function statusClass(s: string) {
-  const m: Record<string, string> = { PENDING: 'badge-pending', IN_TRANSIT: 'badge-active', DELIVERED: 'badge-success', ABNORMAL: 'badge-error' }
-  return m[s] || 'badge-grey'
+
+async function loadDetails() {
+  const request = ++detailRequest
+  const orderId = Number(route.query.orderId)
+  selected.value = undefined
+  detailFailed.value = false
+  detailLoading.value = false
+  if (!Number.isSafeInteger(orderId) || orderId <= 0) return
+  detailLoading.value = true
+  try {
+    const response = await trackingApi.byOrder(orderId)
+    if (request === detailRequest) selected.value = response.data
+  } catch {
+    if (request === detailRequest) detailFailed.value = true
+  } finally {
+    if (request === detailRequest) detailLoading.value = false
+  }
 }
-function formatDate(d: string) {
-  if (!d) return ''
-  return new Date(d).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+async function refreshTracking() {
+  const order = selected.value
+  if (!order?.shipperHawbCode || syncing.value) return
+  syncing.value = true
+  try {
+    const response = await trackingApi.syncByOrder(order.orderId)
+    if (selected.value?.orderId === order.orderId) selected.value = response.data
+  } finally {
+    syncing.value = false
+  }
 }
+
+function date(value?: string) {
+  return value ? new Date(value).toLocaleString('zh-CN') : ''
+}
+
+watch(() => route.query.orderId, loadDetails, { immediate: true })
+onMounted(loadSummary)
 </script>

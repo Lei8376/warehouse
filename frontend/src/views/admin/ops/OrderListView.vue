@@ -1,239 +1,198 @@
 <template>
-  <div class="w-full p-4 md:p-6 animate-[fadeIn_0.3s_ease]">
-    <header class="page-header mb-4">
-      <h2 class="page-title">订单列表</h2>
-      <p class="page-subtitle">订单管理工作台：拣货、打包、报价都在订单内完成，不再拆分独立模块。</p>
+  <div class="warehouse-page warehouse-list">
+    <WarehousePageHeader v-if="isPicking" title="拣货与合包" :busy="loading" @refresh="loadList" />
+    <header v-else class="queue-heading">
+      <h2 class="text-lg font-bold">{{ queueTitle }}</h2>
+      <select v-model="warehouseFilter" class="admin-query-control" aria-label="筛选仓库" @change="changeOrderPage(1)">
+        <option value="">全部仓库</option>
+        <option v-for="item in station.activeWarehouses" :key="item.code" :value="item.code">{{ item.name || item.code }}</option>
+      </select>
+      <button type="button" class="admin-query-button ml-auto" :disabled="loading" @click="loadList">刷新</button>
     </header>
 
-    <div class="bg-surface-container-lowest rounded-2xl p-4 mb-4 shadow-card flex gap-2 flex-wrap">
-      <input v-model="query.keyword" class="input-field h-10 text-sm w-72 max-w-full" placeholder="订单号/收件人/电话/地址" />
-      <el-date-picker v-model="query.dateFrom" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" class="!w-[180px]" />
-      <el-date-picker v-model="query.dateTo" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" class="!w-[180px]" />
-      <button @click="loadList" class="btn-primary h-10 px-4">搜索</button>
-      <button @click="resetQuery" class="btn-secondary h-10 px-4">重置</button>
-      <button @click="batchExport" class="btn-secondary h-10 px-4">导出</button>
-      <button @click="batchRemark" class="btn-secondary h-10 px-4">批量备注</button>
-    </div>
-    <div class="bg-surface-container-lowest rounded-2xl p-4 mb-4 shadow-card flex gap-2 flex-wrap">
-      <button class="btn-primary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2" @click="openTopCreate">
-        <span class="material-symbols-outlined text-base">add</span>新增
-      </button>
-      <button class="h-10 px-4 rounded-xl text-sm font-bold bg-error text-white flex items-center gap-1.5 hover:bg-error/90 transition-colors" @click="batchDelete">
-        <span class="material-symbols-outlined text-base">delete</span>批量删除
-      </button>
-      <button class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2" @click="batchChangeStatus(1)">
-        <span class="material-symbols-outlined text-base">check_circle</span>批量改状态: 已拣货
-      </button>
-      <button class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2" @click="batchChangeStatus(0)">
-        <span class="material-symbols-outlined text-base">radio_button_unchecked</span>批量改状态: 未拣货
-      </button>
-      <button class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2" @click="batchExport">
-        <span class="material-symbols-outlined text-base">download</span>导出
-      </button>
-      <button class="btn-secondary h-10 px-4 rounded-xl text-sm font-bold flex items-center gap-2" @click="batchRemark">
-        <span class="material-symbols-outlined text-base">edit_note</span>批量备注
-      </button>
+    <div v-if="handoff" role="status" class="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-primary/10 px-4 py-3 text-sm">
+      <span>{{ handoff.orderNo }} · {{ handoff.message }}</span>
+      <RouterLink :to="{ path: handoff.path, query: { orderNo: handoff.orderNo } }" class="font-bold text-primary hover:underline">{{ handoff.action }}</RouterLink>
     </div>
 
-    <div v-if="isPendingPickPage" class="bg-surface-container-lowest rounded-2xl p-4 mb-4 shadow-card">
-      <div class="flex gap-3 items-center">
-        <span class="material-symbols-outlined text-primary text-3xl">qr_code_scanner</span>
-        <input
-          v-model="pickScanNo"
-          class="input-field h-12 text-base flex-1"
-          placeholder="扫描/输入任意一个小包裹单号，自动打开对应待拣货订单"
-          @keydown.enter.prevent="openPickByTrackingNo"
-        />
-        <button class="btn-primary h-12 px-6 rounded-xl text-sm font-bold" @click="openPickByTrackingNo">扫码拣货</button>
+    <section v-if="isPicking" class="scan-strip picking-scan" aria-labelledby="pick-scan-label">
+      <h2 id="pick-scan-label" class="whitespace-nowrap text-lg font-bold">扫码拣货</h2>
+      <div class="scan-controls min-w-0">
+        <TrackingScanInput ref="pickScanner" label="查找小包裹" placeholder="输入或扫描快递单号"
+          :busy="pickVisible || locatingPick" :auto-lookup="canOpenScannedPick" @scan="openScannedPick" />
       </div>
-      <p class="mt-2 text-xs text-outline">
-        扫描订单下任意一个小包裹单号即可定位到整张打包订单，弹窗内会显示同一订单下的其他包裹。
-      </p>
-    </div>
-
-    <div v-if="isPendingPackPage" class="bg-surface-container-lowest rounded-2xl p-4 mb-4 shadow-card">
-      <div class="flex gap-3 items-center">
-        <span class="material-symbols-outlined text-orange-500 text-3xl">qr_code_scanner</span>
-        <input
-          v-model="packScanNo"
-          class="input-field h-12 text-base flex-1"
-          placeholder="扫描/输入打包订单号，自动打开打包拍照"
-          @keydown.enter.prevent="openPackByOrderNo"
-        />
-        <button class="h-12 px-6 rounded-xl text-sm font-bold bg-orange-500 text-white hover:bg-orange-600" @click="openPackByOrderNo">扫码打包</button>
+      <div class="scan-feedback" :class="pickLocation?.shelfNo && pickLocation.current
+        ? 'border-green-200 bg-green-100 text-green-900'
+        : pickLocation || pickLookupMessage ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-surface-container-high bg-surface-container-low'"
+        role="status" aria-live="polite">
+        <div class="min-w-0">
+          <p class="font-bold">{{ locatingPick ? '正在查找…' : pickLocation?.title || pickLookupMessage || '等待扫码' }}</p>
+          <template v-if="pickLocation">
+            <p class="break-all text-xs">{{ pickLocation.code }}</p>
+            <p v-if="pickLocation.warehouse" class="break-words text-xs">{{ pickLocation.warehouse }}</p>
+            <button v-if="pickLocation.orderId != null" type="button" class="mt-1 text-sm font-semibold underline"
+              @click="openPick(pickLocation.orderId, pickLocation.code)">打开拣货单</button>
+          </template>
+        </div>
+        <div v-if="pickLocation?.shelfNo" class="result-slot">
+          <p class="text-xs font-semibold">{{ pickLocation.current ? '库位' : '原库位' }}</p>
+          <p class="break-all font-mono text-3xl font-bold leading-none">{{ pickLocation.shelfNo }}</p>
+        </div>
       </div>
-      <p class="mt-2 text-xs text-outline">
-        扫描 PK 打包订单号后会自动打开对应订单，并进入打包拍照流程。
-      </p>
+    </section>
+
+    <AdminQueryBar v-if="isPicking" v-model="query.keyword" label="拣货与合包查询" input-label="查询订单或快递单号"
+      clearable placeholder="订单号 / 快递单号 / 成品箱号" :max-length="100" :busy="loading" @search="search" @reset="resetQuery">
+      <input v-model.trim="query.customerKeyword" type="search" class="admin-query-control picking-customer"
+        aria-label="查询客户" placeholder="客户姓名或代码" maxlength="100" />
+      <AdminDateRange v-model:from="query.dateFrom" v-model:to="query.dateTo" label="提交" @search="search" />
+      <select v-model="query.area" class="admin-query-control picking-zone" aria-label="库位分区"
+        :disabled="!station.currentCode" @keydown.enter.prevent="search">
+        <option value="">全部分区</option>
+        <option v-for="zone in pickingZones" :key="zone" :value="zone ? 'z:' + zone : 'legacy'">{{ zone || '未分区' }}</option>
+      </select>
+    </AdminQueryBar>
+
+    <AdminQueryBar v-else v-model="query.keyword" :label="queueTitle + '查询'" input-label="订单号或成品箱号"
+      clearable placeholder="订单号 / 成品箱号" :max-length="100" :busy="loading" icon="search" @search="search" @reset="resetQuery">
+      <div class="queue-customer">
+        <el-autocomplete v-model="query.customerKeyword" clearable :fetch-suggestions="suggestOrderCustomers"
+          :trigger-on-focus="false" :debounce="160" aria-label="查询客户" placeholder="客户姓名或代码" maxlength="100"
+          @select="search" @keydown.enter.prevent="search">
+          <template #default="{ item }">
+            <strong>{{ item.name }}</strong> <span v-if="item.username !== item.name">{{ item.username }}</span>
+            <span class="text-xs text-slate-500"> {{ item.code }}</span>
+          </template>
+        </el-autocomplete>
+      </div>
+      <AdminDateRange v-model:from="query.dateFrom" v-model:to="query.dateTo" label="提交" @search="search" />
+    </AdminQueryBar>
+
+    <div v-if="isPicking" class="admin-query admin-list-actions justify-between">
+      <span class="font-semibold" aria-live="polite">已选 {{ selectedIds.length }} 单</span>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="admin-query-button admin-query-outline" @click="openTopCreate">手工建单</button>
+        <button type="button" class="admin-query-button" @click="batchExport">{{ selectedIds.length ? '导出所选' : '导出当前页' }}</button>
+        <button type="button" class="admin-query-button admin-query-outline" :disabled="!selectedIds.length" @click="batchRemark">批量备注</button>
+        <button type="button" class="admin-query-button admin-query-danger" :disabled="!selectedIds.length" @click="batchDelete">批量删除</button>
+      </div>
     </div>
 
-    <div class="bg-surface-container-lowest rounded-3xl shadow-card overflow-hidden">
-      <table class="data-table w-full">
+    <div class="admin-table-card">
+      <div ref="orderTableScroll" class="admin-table-scroll">
+      <table class="admin-record-table" :class="{ 'picking-table': isPicking }">
+        <colgroup v-if="isPicking">
+          <col style="width: 3rem" /><col /><col style="width: 20%" />
+          <col style="width: 19%" /><col style="width: 11rem" /><col style="width: 7.5rem" />
+        </colgroup>
+        <colgroup v-else>
+          <col style="width: 20%" /><col style="width: 15%" /><col style="width: 24%" /><col style="width: 16%" /><col v-if="!isPaymentHistory" />
+        </colgroup>
         <thead>
           <tr>
-            <th class="w-8"><input type="checkbox" class="rounded" :checked="allSelected" @change="toggleAll" /></th>
-            <th>订单信息</th>
-            <th>用户信息</th>
-            <th v-if="isPendingPickPage">小包裹明细</th>
-            <th>拼邮名称</th>
-            <th>收货信息</th>
-            <th>转运信息</th>
-            <th>费用信息/￥</th>
-            <th>重量信息/kg</th>
-            <th>备注</th>
-            <th>时间</th>
-            <th>图片</th>
-            <th>操作</th>
+            <th v-if="isPicking" class="w-8"><input type="checkbox" aria-label="选择当前页订单" :checked="allSelected" @change="toggleAll" /></th>
+            <th>集运订单</th>
+            <th>客户</th>
+            <th>{{ isPicking || isPackedQueue || queue === 'PENDING_QUOTE' ? '包裹' : isShipmentHistory ? '国际运单号' : '费用' }}</th>
+            <th>{{ isShipmentHistory ? '发货时间' : isPaymentHistory ? '收款时间' : '提交时间' }}</th>
+            <th v-if="!isPaymentHistory">操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="loading"><td :colspan="tableColspan" class="text-center py-10">加载中...</td></tr>
-          <tr v-else-if="list.length === 0"><td :colspan="tableColspan" class="text-center py-10">当前无待拣货订单，可通过提交打包申请或手工新增创建</td></tr>
-          <tr v-for="item in list" :key="item.id">
-            <td><input v-model="selectedIds" type="checkbox" class="rounded" :value="item.id" /></td>
-            <td class="text-xs">
-              <p class="font-mono font-bold text-primary">{{ item.orderNo }}</p>
-              <p>{{ item.orderType || '集运打包' }}</p>
-              <p class="text-outline">状态: {{ statusText(item.status) }}</p>
-              <button class="text-[11px] text-primary underline mt-1" @click="showMore(item)">查看详情</button>
+          <tr v-if="loading || list.length === 0">
+            <td :colspan="isPicking ? 6 : isPaymentHistory ? 4 : 5">
+              <p>{{ loading ? '加载中…' : failed ? '订单加载失败' : hasOrderFilters ? '没有匹配的订单' : '当前队列没有订单' }}</p>
+              <button v-if="failed && !loading" type="button" class="mt-2 text-primary" @click="loadList">重新加载</button>
             </td>
-            <td class="text-xs">
-              <p class="font-bold text-on-surface">{{ item.customerName || item.username || '-' }}</p>
-              <p class="text-outline">用户名: {{ item.username || '-' }}</p>
-              <p class="text-outline">客户代码: {{ item.customerCode || '-' }}</p>
-              <p class="text-outline">UID: {{ item.userId || '-' }}</p>
+          </tr>
+          <tr v-for="item in list" v-else :key="item.id" data-detail @click.stop="showMore(item)" :class="{ 'is-selected': (isPicking && selectedIds.includes(item.id)) || (detailItem?.id === item.id) }">
+            <td v-if="isPicking" @click.stop><input v-model="selectedIds" type="checkbox" :aria-label="'选择订单 ' + item.orderNo" :value="item.id" /></td>
+            <td>
+              <button class="admin-table-link max-w-full truncate" :title="item.orderNo" @click.stop="showMore(item)">{{ item.orderNo }}</button>
+              <p class="text-xs text-outline">{{ statusText(item.status) }}</p>
             </td>
-            <td v-if="isPendingPickPage" class="text-xs min-w-72">
-              <div class="space-y-1">
-                <el-tooltip placement="top" effect="dark">
-                  <template #content>
-                    <div class="space-y-1">
-                      <div v-for="pkg in orderPackages(item)" :key="`tip-${pkg.parcelId || pkg.trackingNo}`">
-                        {{ pkg.trackingNo || '-' }}
-                      </div>
-                    </div>
+            <td>
+              <p class="truncate" :title="item.customerName || item.username">{{ item.customerName || item.username || '—' }}</p>
+              <p class="text-xs text-outline">{{ item.customerCode || '' }}</p>
+            </td>
+            <td v-if="isPicking">已拣 {{ item.pickedCount ?? 0 }} / {{ item.packageCount ?? 0 }} 件<span v-if="item.warehouseCode"> · {{ item.warehouseCode }}</span></td>
+            <td v-else-if="isPackedQueue || queue === 'PENDING_QUOTE'">
+              <p v-for="boxNo in item.boxNos" :key="boxNo" class="font-mono" :title="'内部成品箱号 ' + boxNo">{{ boxNo }}</p>
+              <p class="text-xs text-outline">{{ item.packageCount ?? 0 }} 个小包裹 → {{ item.boxCount ?? 0 }} 个成品包裹</p>
+            </td>
+            <td v-else-if="isShipmentHistory">
+              <p class="font-mono">{{ item.internationalNo || '—' }}</p>
+              <p class="text-xs text-outline">{{ item.carrier || item.channelName || '' }}</p>
+              <p v-for="box in item.shippingBoxes" :key="box.boxNo" class="text-xs text-outline">
+                {{ box.boxNo }}<span v-if="box.trackNo"> · {{ box.trackNo }}</span>
+                <a @click.stop v-if="/^https?:\/\//i.test(box.labelUrl ?? '')" :href="box.labelUrl" target="_blank"
+                  rel="noopener noreferrer" class="ml-2 text-primary">本箱面单</a>
+              </p>
+            </td>
+            <td v-else>
+              <template v-if="queue === 'PENDING_PAY'">
+                <p>应付 ¥{{ money(item.payableAmount) }}</p>
+                <p v-if="item.paidAmount != null" class="text-xs text-outline">已登记 ¥{{ money(item.paidAmount) }}</p>
+              </template>
+              <p v-else-if="isPaymentHistory">实收 ¥{{ money(item.paidAmount) }}</p>
+              <p v-else>计费重 {{ item.billingWeight ?? '—' }} kg</p>
+            </td>
+            <td class="text-xs">{{ formatDate(isShipmentHistory ? item.shipTime : isPaymentHistory ? item.payTime : item.createdAt) }}</td>
+            <td v-if="!isPaymentHistory" @click.stop>
+              <div class="admin-table-actions" @click.stop>
+                <button v-if="isPicking" class="admin-table-action font-semibold" @click="openPick(item.id)">{{ item.status === 'PENDING_PACK' ? '继续合包' : item.pickedCount > 0 ? '继续拣货' : '开始拣货' }}</button>
+                <button v-if="item.status === 'PENDING_QUOTE' && (isPackedQueue || queue === 'PENDING_QUOTE')"
+                  class="admin-table-action font-semibold" @click="openQuote(item)">报价</button>
+                <template v-if="isPackedQueue && item.payStatus === 1">
+                  <a v-if="isLabelLink(item.labelUrl)" :href="item.labelUrl" target="_blank" rel="noopener noreferrer"
+                    class="admin-table-action">打印面单</a>
+                  <template v-else>
+                    <a v-for="box in (item.shippingBoxes || [])" v-show="isLabelLink(box.labelUrl)" :key="box.boxNo"
+                      :href="isLabelLink(box.labelUrl) ? box.labelUrl : undefined" target="_blank" rel="noopener noreferrer"
+                      class="admin-table-action">打印 {{ box.boxNo }} 面单</a>
                   </template>
-                  <p class="font-semibold cursor-help inline-block">共 {{ orderPackages(item).length || item.packageCount || 0 }} 个小包裹</p>
-                </el-tooltip>
-                <div v-for="pkg in orderPackages(item).slice(0, 5)" :key="pkg.parcelId || pkg.trackingNo" class="flex gap-2 items-center">
-                  <span class="font-mono font-bold text-primary">{{ pkg.trackingNo || '-' }}</span>
-                  <span class="text-outline">{{ pkg.shelfNo || '-' }}</span>
-                  <el-tag size="small" :type="pkg.pickStatus === 1 ? 'success' : 'warning'">
-                    {{ pkg.pickStatus === 1 ? '已拣货' : '未拣货' }}
-                  </el-tag>
-                </div>
-                <p v-if="orderPackages(item).length > 5" class="text-outline">还有 {{ orderPackages(item).length - 5 }} 个包裹，点“拣货”查看</p>
-              </div>
-            </td>
-            <td class="text-xs">
-              <p>{{ item.orderType || '拼邮订单' }}</p>
-              <p class="text-outline">客服: {{ item.csName || '-' }}</p>
-              <p class="text-outline">仓库: {{ item.warehouseCode || '-' }}</p>
-            </td>
-            <td class="text-xs">
-              <p>{{ item.receiverName || '-' }} / {{ item.receiverPhone || '-' }}</p>
-              <p class="truncate max-w-64" :title="item.receiverAddress">{{ item.receiverAddress || '-' }}</p>
-              <p class="text-outline">护照/邮编: {{ item.receiverPassport || '-' }} / {{ item.receiverPostCode || '-' }}</p>
-            </td>
-            <td class="text-xs">
-              <p>渠道: {{ item.channelCode || '-' }}</p>
-              <p>结算: {{ item.settlementMethod || '-' }}</p>
-              <p>支付: {{ item.paymentStatus === 1 ? '已支付' : '待支付' }}</p>
-            </td>
-            <td class="text-xs">
-              <p>应付: {{ money(item.payableAmount) }}</p>
-              <p>实付: {{ money(item.paidAmount) }}</p>
-              <p>补差: {{ money(item.balanceAmount) }}</p>
-              <p>报价: {{ money(item.quoteAmount) }}</p>
-            </td>
-            <td class="text-xs">
-              <p>计费重: {{ item.billingWeight || 0 }}</p>
-              <p>件包数: {{ item.boxCount || 0 }}</p>
-              <p>计费方式: {{ item.billingMethod || '-' }}</p>
-            </td>
-            <td class="text-xs max-w-52">
-              <p class="truncate" :title="item.customerRemark || ''">客户: {{ item.customerRemark || '-' }}</p>
-              <p class="truncate" :title="item.adminRemark || ''">后台: {{ item.adminRemark || '-' }}</p>
-              <p class="truncate" :title="item.quoteRemark || ''">报价: {{ item.quoteRemark || '-' }}</p>
-            </td>
-            <td class="text-xs">
-              <p>下单: {{ formatDate(item.createdAt) }}</p>
-              <p>拣货: {{ formatDate(item.pickTime) }}</p>
-              <p>打包: {{ formatDate(item.packTime) }}</p>
-              <p>报价: {{ formatDate(item.quoteTime) }} / 支付: {{ formatDate(item.payTime) }}</p>
-            </td>
-            <td>
-              <button class="text-xs px-2 py-1 rounded bg-surface-container" @click="openOrderFlowImages(item)">查看图片</button>
-            </td>
-            <td>
-              <div class="flex gap-1 flex-wrap">
-                <button v-if="item.status==='PENDING_PICK'" class="h-7 px-2 rounded-md text-xs font-bold bg-primary text-white hover:bg-primary/90" @click="openPick(item)">拣货</button>
-                <button v-if="item.status==='PENDING_PACK'" class="h-7 px-2 rounded-md text-xs font-bold bg-orange-500 text-white hover:bg-orange-600" @click="openPack(item)">打包</button>
-                <button v-if="item.status==='PENDING_QUOTE'" class="h-7 px-2 rounded-md text-xs font-bold bg-primary text-white hover:bg-primary/90" @click="openQuote(item)">报价</button>
-                <button class="h-7 px-2 rounded-md text-xs bg-surface-container text-on-surface-variant hover:bg-surface-container-high" @click="openRowRemark(item)">备注</button>
+                </template>
+                <button v-if="queue === 'PENDING_PAY'" type="button" class="admin-table-action font-semibold" @click="openReceipt(item)">确认到账</button>
+                <a v-if="isShipmentHistory && /^https?:\/\//i.test(item.labelUrl ?? '')" :href="item.labelUrl" target="_blank" rel="noopener noreferrer" class="admin-table-action">查看正式面单</a>
               </div>
             </td>
           </tr>
         </tbody>
       </table>
+      </div>
+      <AdminListPager v-model:size="query.size" :page="query.current" :total="total"
+        :label="queueTitle + '分页'" unit="单" :disabled="loading" @change="changeOrderPage" />
     </div>
 
-    <OrderPickDialog
-      v-model:visible="pickVisible"
-      :order-id="currentOrderId"
-      :initial-tracking-no="pickInitialTrackingNo"
-      @done="loadList"
-      @go-pack="openPackFromPick"
-    />
-    <OrderPickManageDialog
-      v-model:visible="pickManageVisible"
-      :order-id="currentOrderId"
-      @done="loadList"
-    />
-    <OrderPackDialog v-model:visible="packVisible" :order-id="currentOrderId" :auto-start="packAutoStart" @done="loadList" />
-    <OrderPackManageDialog v-model:visible="packManageVisible" :order-id="currentOrderId" @done="loadList" />
-    <OrderQuoteDialog v-model:visible="quoteVisible" :order-id="currentOrderId" @done="loadList" />
-    <OrderQuoteManageDialog v-model:visible="quoteManageVisible" :order-id="currentOrderId" @done="loadList" />
-    <el-drawer v-model="detailVisible" :title="`订单详情：${detailItem?.orderNo || ''}`" size="40%">
-      <div class="space-y-3 text-sm">
-        <p><strong>客户：</strong>{{ detailItem?.customerName || '-' }} / {{ detailItem?.customerCode || '-' }}</p>
-        <p><strong>客服：</strong>{{ detailItem?.csName || '-' }}</p>
-        <p><strong>收件：</strong>{{ detailItem?.receiverName || '-' }} / {{ detailItem?.receiverPhone || '-' }}</p>
-        <p><strong>地址：</strong>{{ detailItem?.receiverAddress || '-' }}</p>
-        <p><strong>护照/邮编：</strong>{{ detailItem?.receiverPassport || '-' }} / {{ detailItem?.receiverPostCode || '-' }}</p>
-        <p><strong>费用：</strong>应付 {{ money(detailItem?.payableAmount) }}，实付 {{ money(detailItem?.paidAmount) }}，补差 {{ money(detailItem?.balanceAmount) }}，报价 {{ money(detailItem?.quoteAmount) }}，最终 {{ money(detailItem?.finalAmount) }}</p>
-        <p><strong>备注：</strong>客户 {{ detailItem?.customerRemark || '-' }}；后台 {{ detailItem?.adminRemark || '-' }}；报价 {{ detailItem?.quoteRemark || '-' }}</p>
-        <div class="border border-surface-container rounded-xl p-3">
-          <p class="font-semibold mb-2">包裹信息</p>
-          <div v-if="detailItems.length" class="space-y-1 text-xs">
-            <p v-for="x in detailItems" :key="x.itemId || x.trackingNo">
-              {{ x.trackingNo || '-' }} / {{ x.goodsName || '-' }} / {{ x.itemWeight || 0 }}kg / {{ x.shelfNo || '-' }} / {{ x.pickStatus === 1 ? '已拣货' : '未拣货' }}
-            </p>
-          </div>
-          <p v-else class="text-xs text-outline">暂无包裹信息</p>
-        </div>
-        <div class="border border-surface-container rounded-xl p-3">
-          <p class="font-semibold mb-2">操作日志（最近20条）</p>
-          <div v-if="detailLogs.length" class="space-y-1 text-xs">
-            <p v-for="(x, idx) in detailLogs" :key="`${x.createdAt}-${x.operationType}-${idx}`">
-              {{ x.createdAt || '-' }} | {{ x.operationType || '-' }} | {{ x.description || '-' }} | {{ x.operatorRole || '-' }}{{ x.operatorId ? `#${x.operatorId}` : '' }}
-            </p>
-          </div>
-          <p v-else class="text-xs text-outline">暂无日志</p>
-        </div>
-        <div class="border border-surface-container rounded-xl p-3">
-          <p class="font-semibold mb-2">备注记录</p>
-          <div v-if="detailRemarkLogs.length" class="space-y-1 text-xs">
-            <p v-for="(x, idx) in detailRemarkLogs" :key="`remark-${x.createdAt}-${idx}`">
-              {{ x.createdAt || '-' }} | {{ x.description || '-' }} | {{ x.operatorRole || '-' }}{{ x.operatorId ? `#${x.operatorId}` : '' }}
-            </p>
-          </div>
-          <p v-else class="text-xs text-outline">暂无备注</p>
-        </div>
-      </div>
-    </el-drawer>
-    <FlowImagesDialog v-model:visible="flowImagesVisible" :groups="flowImageGroups" :biz-no="flowBizNo" biz-type="ORDER" />
-    <el-dialog v-model="manualCreateVisible" title="手工新增待拣货订单（MANUAL_CREATE）" width="980px">
+    <el-dialog v-model="receiptVisible" :title="'确认收款 · ' + (receiptOrder?.orderNo ?? '')"
+      width="min(480px, 95vw)" :show-close="!receiptSaving"
+      :close-on-click-modal="!receiptSaving" :close-on-press-escape="!receiptSaving">
+      <form class="space-y-4" @submit.prevent="submitReceipt">
+        <p>应收 ¥{{ money(receiptOrder?.payableAmount) }}。核对线下实际到账金额和凭证后再提交。</p>
+        <label class="block text-sm">
+          实收金额（元）
+          <input v-model="receipt.amount" type="number" min="0.01" step="0.01" required class="input-field mt-1 w-full" />
+        </label>
+        <label class="block text-sm">
+          收款凭证号
+          <input v-model.trim="receipt.reference" maxlength="100" required class="input-field mt-1 w-full" />
+        </label>
+        <p v-if="receiptError" role="alert" class="text-sm text-error">{{ receiptError }}</p>
+        <button type="submit" class="btn-primary px-4 py-2" :disabled="receiptSaving">
+          {{ receiptSaving ? '正在保存…' : '确认到账并转入待发货' }}
+        </button>
+      </form>
+    </el-dialog>
+
+    <OrderPickDialog v-model:visible="pickVisible" :order-id="currentOrderId" :initial-tracking-no="initialPickCode" @done="loadList" @packed="onPacked" />
+    <OrderQuoteDialog v-model:visible="quoteVisible" :order-id="currentOrderId" @done="onQuoted" />
+    <BusinessRecord v-model="detailItem" type="order" :rows="list" v-slot="{row}">
+      <el-button @click="openRowRemark(row)">添加备注</el-button>
+      <el-button v-if="isPicking" type="primary" @click="detailItem=null; openPick(row.id)">{{ row.status === 'PENDING_PACK' ? '继续合包' : row.pickedCount > 0 ? '继续拣货' : '开始拣货' }}</el-button>
+      <el-button v-if="row.status === 'PENDING_QUOTE'" type="primary" @click="detailItem=null; openQuote(row)">报价</el-button>
+      <el-button v-if="queue === 'PENDING_PAY'" type="primary" @click="detailItem=null; openReceipt(row)">确认到账</el-button>
+    </BusinessRecord>
+    <el-dialog v-model="manualCreateVisible" title="手工新增待拣货订单" width="min(980px, 96vw)">
       <div class="grid grid-cols-2 gap-3">
         <el-select
           v-model="manualForm.userId"
@@ -280,47 +239,70 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import BusinessRecord from '@/components/admin/BusinessRecord.vue' 
+import { confirmDeletion } from '@/utils/confirmDeletion'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminOpsApi } from '@/api/adminOps'
+import { adminOpsApi, warehouseApi } from '@/api/adminOps'
+import { useWarehouseStationStore } from '@/store/warehouseStation'
 import { userManageApi } from '@/api/userManage'
+import WarehousePageHeader from '@/components/admin/WarehousePageHeader.vue'
+import AdminQueryBar from '@/components/admin/AdminQueryBar.vue'
+import AdminDateRange from '@/components/admin/AdminDateRange.vue'
+import AdminListPager from '@/components/admin/AdminListPager.vue'
 import OrderPickDialog from './components/OrderPickDialog.vue'
-import OrderPickManageDialog from './components/OrderPickManageDialog.vue'
-import OrderPackDialog from './components/OrderPackDialog.vue'
-import OrderPackManageDialog from './components/OrderPackManageDialog.vue'
+import TrackingScanInput from './components/TrackingScanInput.vue'
 import OrderQuoteDialog from './components/OrderQuoteDialog.vue'
-import OrderQuoteManageDialog from './components/OrderQuoteManageDialog.vue'
-import FlowImagesDialog from './components/FlowImagesDialog.vue'
 
-const loading = ref(false)
 const route = useRoute()
-const router = useRouter()
+const station = useWarehouseStationStore()
+const loading = ref(false)
+const failed = ref(false)
+const warehouseFilter = ref('')
+const queueTitles = {
+  PICK_PACK_QUEUE: '拣货与合包',
+  PACKED_ORDERS: '已打包包裹',
+  PENDING_QUOTE: '待报价',
+  PENDING_PAY: '待付款',
+  SHIPMENT_HISTORY: '发货记录',
+  PAYMENT_HISTORY: '人工收款记录',
+}
+const handoff = ref<{ orderNo: string; message: string; path: string; action: string }>()
+const activeOrderNo = ref('')
+const props = defineProps<{ queue: keyof typeof queueTitles }>()
+const queueTitle = computed(() => queueTitles[props.queue])
+const isPicking = computed(() => props.queue === 'PICK_PACK_QUEUE')
+const isPackedQueue = computed(() => props.queue === 'PACKED_ORDERS')
+const isShipmentHistory = computed(() => props.queue === 'SHIPMENT_HISTORY')
+const isPaymentHistory = computed(() => props.queue === 'PAYMENT_HISTORY')
+const receiptVisible = ref(false)
+const receiptSaving = ref(false)
+const receiptError = ref('')
+const receiptOrder = ref<{ id: number; orderNo: string; payableAmount?: number }>()
+const receipt = ref({ amount: '', reference: '' })
 const list = ref<any[]>([])
 const total = ref(0)
 const selectedIds = ref<number[]>([])
-const pickScanNo = ref('')
-const packScanNo = ref('')
 const currentOrderId = ref<number>()
 const pickVisible = ref(false)
-const pickInitialTrackingNo = ref('')
-const pickManageVisible = ref(false)
-const packVisible = ref(false)
-const packAutoStart = ref(false)
-const packManageVisible = ref(false)
+const pickScanner = ref<InstanceType<typeof TrackingScanInput>>()
+const initialPickCode = ref('')
+const locatingPick = ref(false)
+const pickLookupMessage = ref('')
+const pickLocation = ref<{
+  code: string
+  orderId?: number
+  warehouse?: string
+  shelfNo?: string
+  current: boolean
+  title: string
+}>()
+let pickLookupVersion = 0
+let matchedPick: { code: string; id: number } | undefined
 const quoteVisible = ref(false)
-const quoteManageVisible = ref(false)
-const detailVisible = ref(false)
 const detailItem = ref<any>(null)
-const detailItems = ref<any[]>([])
-const detailLogs = ref<any[]>([])
-const detailRemarkLogs = computed(() =>
-  detailLogs.value.filter((x: any) => String(x?.operationType || '').includes('REMARK') || String(x?.operationType || '').includes('MESSAGE'))
-)
 const manualCreateVisible = ref(false)
-const flowImagesVisible = ref(false)
-const flowImageGroups = ref<any[]>([])
-const flowBizNo = ref('')
 const userOptions = ref<any[]>([])
 const userLoading = ref(false)
 const manualForm = ref<any>({
@@ -336,57 +318,85 @@ const manualForm = ref<any>({
   packages: [{ trackingNo: '', goodsName: '', itemWeight: undefined, shelfNo: '', remark: '' }],
 })
 
-const query = ref({
-  keyword: '',
-  status: 'ALL',
+const emptyQuery = (keyword = '', size = 20) => ({
+  keyword,
+  customerKeyword: '',
+  area: '',
   dateFrom: '',
   dateTo: '',
   current: 1,
-  size: 20,
+  size,
 })
+const query = ref(emptyQuery())
+const appliedQuery = ref(emptyQuery())
+const hasOrderFilters = computed(() => {
+  const { keyword, customerKeyword, area, dateFrom, dateTo } = appliedQuery.value
+  return Boolean(keyword || customerKeyword || area || dateFrom || dateTo)
+})
+const orderTableScroll = ref<HTMLDivElement>()
 
-const isPendingPickPage = computed(() => query.value.status === 'PENDING_PICK')
-const isPendingPackPage = computed(() => query.value.status === 'PENDING_PACK')
-const tableColspan = computed(() => isPendingPickPage.value ? 13 : 12)
+const pickingSlots = ref<{ zoneCode?: string; fullSlotCode: string }[]>([])
+const pickingZones = computed(() => [...new Set(pickingSlots.value.map(slot => slot.zoneCode || ''))])
 
-const tabs = [
-  { label: '全部', value: 'ALL' },
-  { label: '待拣货', value: 'PENDING_PICK' },
-  { label: '待打包', value: 'PENDING_PACK' },
-  { label: '待报价', value: 'PENDING_QUOTE' },
-  { label: '待支付', value: 'PENDING_PAY' },
-  { label: '待确认', value: 'PENDING_CONFIRM' },
-  { label: '待发货', value: 'PENDING_SHIP' },
-  { label: '已发货', value: 'SHIPPED' },
-  { label: '已完成', value: 'COMPLETED' },
-  { label: '已出库', value: 'OUTBOUND' },
-  { label: '已取消', value: 'CANCELLED' },
-  { label: '退款中', value: 'REFUNDING' },
-  { label: '退款完成', value: 'REFUNDED' },
-]
+let customerSuggestionVersion = 0
+type CustomerSuggestion = { value: string; name: string; username: string; code: string }
+async function suggestOrderCustomers(text: string, done: (items: CustomerSuggestion[]) => void) {
+  const version = ++customerSuggestionVersion
+  if (!text.trim()) return done([])
+  try {
+    const { data } = await userManageApi.searchCustomers(text.trim(), 20)
+    if (version !== customerSuggestionVersion || text !== query.value.customerKeyword) return
+    done((data || []).map((u: any) => {
+      const name = u.realName || u.username || ''
+      return { value: name, name, username: u.username || '', code: u.customerCode || '' }
+    }))
+  } catch {
+    if (version === customerSuggestionVersion) done([])
+  }
+}
+
+let listRequest = 0
 
 async function loadList() {
+  const requestId = ++listRequest
   loading.value = true
+  failed.value = false
+  list.value = []
+  selectedIds.value = []
+  orderTableScroll.value?.scrollTo({ top: 0 })
   try {
-    const res = await adminOpsApi.orderList(query.value)
+    const warehouseCode = isPicking.value ? station.currentCode || undefined : warehouseFilter.value || undefined
+    const { area, ...filters } = appliedQuery.value
+    const res = await adminOpsApi.orderList({ ...filters,
+      zoneCode: area.startsWith('z:') ? area.slice(2) : undefined,
+      noZone: area === 'legacy' || undefined,
+      current: query.value.current, size: query.value.size, warehouseCode,
+      status: props.queue === 'PENDING_PAY' ? 'PAYMENT_QUEUE' : props.queue })
+    if (requestId !== listRequest) return
     list.value = res.data?.records || []
     total.value = res.data?.total || 0
+    const lastPage = Math.max(1, Math.ceil(total.value / query.value.size))
+    if (!list.value.length && query.value.current > lastPage) {
+      query.value.current = lastPage
+      await loadList()
+    }
   } catch (e: any) {
+    if (requestId !== listRequest) return
     list.value = []
     total.value = 0
-    ElMessage.error(e?.response?.data?.message || '加载订单列表失败')
+    failed.value = true
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 
 function statusText(status: string) {
   const map: Record<string, string> = {
     PENDING_PICK: '待拣货',
-    PENDING_PACK: '待打包',
+    PENDING_PACK: '已下架，待合包',
     PENDING_QUOTE: '待报价',
     PENDING_PAY: '待支付',
-    PENDING_CONFIRM: '待确认',
+    PENDING_CONFIRM: '待确认到账',
     PENDING_SHIP: '待发货',
     SHIPPED: '已发货',
     COMPLETED: '已完成',
@@ -403,108 +413,139 @@ function money(v: any) {
   return Number(v).toFixed(2)
 }
 
-function orderPackages(item: any) {
-  return Array.isArray(item?.packages) ? item.packages : []
+function openReceipt(order: { id: number; orderNo: string; payableAmount?: number }) {
+  receiptOrder.value = order
+  receipt.value = { amount: '', reference: '' }
+  receiptError.value = ''
+  receiptVisible.value = true
 }
 
-function openPick(item: any) {
-  currentOrderId.value = item.id
-  pickInitialTrackingNo.value = ''
-  pickVisible.value = true
-}
-function openPickByOrderId(orderId: number, trackingNo?: string) {
-  currentOrderId.value = orderId
-  pickInitialTrackingNo.value = trackingNo || ''
-  pickVisible.value = true
-}
-async function openPickByTrackingNo() {
-  const trackingNo = pickScanNo.value.trim()
-  if (!trackingNo) {
-    ElMessage.warning('请先扫描或输入小包裹单号')
+async function submitReceipt() {
+  if (!receiptOrder.value || receiptSaving.value) return
+  const amount = String(receipt.value.amount)
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 || Number(amount) !== Number(receiptOrder.value.payableAmount)) {
+    receiptError.value = '实收金额须与订单应付金额一致'
     return
   }
-  try {
-    const res = await adminOpsApi.orderList({
-      current: 1,
-      size: 10,
-      status: 'PENDING_PICK',
-      keyword: trackingNo,
-    })
-    const records = res.data?.records || []
-    const matched = records.find((order: any) =>
-      orderPackages(order).some((pkg: any) => String(pkg.trackingNo || '').trim().toLowerCase() === trackingNo.toLowerCase())
-    ) || records[0]
-    if (!matched?.id) {
-      ElMessage.warning('未找到该包裹所属的待拣货订单')
-      return
-    }
-    openPickByOrderId(matched.id, trackingNo)
-  } finally {
-    pickScanNo.value = ''
-  }
-}
-function openPack(item: any) {
-  currentOrderId.value = item.id
-  packAutoStart.value = false
-  packVisible.value = true
-}
-function openPackFromPick(orderId: number) {
-  currentOrderId.value = orderId
-  packAutoStart.value = true
-  packVisible.value = true
-}
-async function openPackByOrderNo() {
-  const orderNo = packScanNo.value.trim()
-  if (!orderNo) {
-    ElMessage.warning('请先扫描或输入打包订单号')
+  if (!receipt.value.reference) {
+    receiptError.value = '请填写收款凭证号'
     return
   }
+  receiptSaving.value = true
+  receiptError.value = ''
   try {
-    const res = await adminOpsApi.orderList({
-      current: 1,
-      size: 10,
-      status: 'PENDING_PACK',
-      keyword: orderNo,
+    await adminOpsApi.recordPaymentReceipt(receiptOrder.value.id, {
+      amount,
+      reference: receipt.value.reference,
     })
-    const records = res.data?.records || []
-    const matched = records.find((order: any) => String(order.orderNo || '').trim().toLowerCase() === orderNo.toLowerCase()) || records[0]
-    if (!matched?.id) {
-      ElMessage.warning('未找到该待打包订单')
+    handoff.value = { orderNo: receiptOrder.value.orderNo, message: '已确认到账', path: '/admin/shipment', action: '前往发货' }
+    receiptVisible.value = false
+    ElMessage.success('已记录到账，订单进入待发货')
+    await loadList()
+  } catch (error) {
+    receiptError.value = error instanceof Error ? error.message : '确认收款失败'
+  } finally {
+    receiptSaving.value = false
+  }
+}
+
+async function canOpenScannedPick(code: string) {
+  const response = await adminOpsApi.findPickOrder(code)
+  if (typeof response.data !== 'number') return false
+  matchedPick = { code, id: response.data }
+  return true
+}
+
+async function openScannedPick(code: string) {
+  if (locatingPick.value || pickVisible.value) return
+  const version = ++pickLookupVersion
+  locatingPick.value = true
+  pickLookupMessage.value = ''
+  pickLocation.value = undefined
+  try {
+    const cached = matchedPick?.code === code ? matchedPick.id : undefined
+    matchedPick = undefined
+    const id = cached ?? (await adminOpsApi.findPickOrder(code)).data
+    const orderId = typeof id === 'number' ? id : undefined
+    const [{ data: parcel }, detail] = await Promise.all([
+      adminOpsApi.locateStock(code),
+      orderId == null ? undefined : adminOpsApi.orderPickDetail(orderId),
+    ])
+    if (version !== pickLookupVersion) return
+    if (!parcel) {
+      pickLookupMessage.value = '未找到该快递单号'
       return
     }
-    currentOrderId.value = matched.id
-    packAutoStart.value = true
-    packVisible.value = true
+    const item = detail?.data?.items?.find((entry: { trackingNo: string }) =>
+      entry.trackingNo.toUpperCase() === code.toUpperCase())
+    const current = parcel.status === 20 || parcel.status === 25
+    const shelfNo = current ? parcel.shelfNo : item?.shelfNo
+    const warehouseCode = parcel.warehouseCode || detail?.data?.warehouseCode
+    if (warehouseCode) await station.load()
+    if (version !== pickLookupVersion) return
+    let title = '未找到可拣货的订单'
+    if (orderId != null && current) title = shelfNo ? '已找到包裹' : '包裹未登记库位'
+    else if (orderId != null) title = '包裹已下架'
+    else if (current && shelfNo) title = '已找到库位，暂无拣货单'
+    pickLocation.value = {
+      code,
+      orderId,
+      warehouse: station.warehouses.find(warehouse => warehouse.code === warehouseCode)?.name || warehouseCode,
+      shelfNo,
+      current,
+      title,
+    }
+  } catch (error) {
+    if (version === pickLookupVersion) {
+      pickLookupMessage.value = error instanceof Error && error.message.includes('不存在')
+        ? '未找到该快递单号' : '查询失败，请重新扫码'
+    }
   } finally {
-    packScanNo.value = ''
+    if (version === pickLookupVersion) {
+      locatingPick.value = false
+      await nextTick()
+      if (!pickVisible.value) pickScanner.value?.focus()
+    }
   }
+}
+
+watch(pickVisible, async visible => {
+  if (!visible) {
+    await nextTick()
+    pickScanner.value?.focus()
+  }
+})
+
+function openPick(orderId: number, trackingNo = '') {
+  initialPickCode.value = trackingNo
+  currentOrderId.value = orderId
+  pickVisible.value = true
 }
 function openQuote(item: any) {
+  activeOrderNo.value = item.orderNo
   currentOrderId.value = item.id
   quoteVisible.value = true
 }
-async function openOrderFlowImages(item: any) {
-  const res = await adminOpsApi.orderFlowImages(item.id)
-  flowImageGroups.value = res.data?.groups || []
-  flowBizNo.value = item.orderNo || String(item.id)
-  flowImagesVisible.value = true
+function isLabelLink(url?: string) {
+  return /^https?:\/\//i.test(url || '')
 }
-async function showMore(item: any) {
-  detailItem.value = item
-  detailItems.value = []
-  detailLogs.value = []
-  try {
-    const [pickRes, logRes] = await Promise.all([
-      adminOpsApi.orderPickDetail(item.id),
-      adminOpsApi.orderLogs(item.id),
-    ])
-    detailItems.value = pickRes.data?.items || []
-    detailLogs.value = (logRes.data || []).slice(0, 20)
-  } catch {
-    detailItems.value = []
-    detailLogs.value = []
+
+async function onPacked(orderNo: string) {
+  const orderId = currentOrderId.value
+  handoff.value = { orderNo, message: '已打包，进入待报价', path: '/admin/quote-queue', action: '前往待报价' }
+  await nextTick()
+  if (isPicking.value && orderId !== undefined && currentOrderId.value === orderId) {
+    openQuote({ orderNo, id: orderId })
   }
-  detailVisible.value = true
+}
+
+function onQuoted() {
+  handoff.value = { orderNo: activeOrderNo.value, message: '报价已确认', path: '/admin/payment-queue', action: '查看付款进度' }
+  void loadList()
+}
+
+function showMore(item: any) {
+  detailItem.value = item
 }
 
 function toggleAll(event: Event) {
@@ -566,6 +607,7 @@ async function openRowRemark(item: any) {
       description: value || '',
       extra: { orderId: item.id, remark: value || '' },
     })
+    detailItem.value = null
     ElMessage.success('备注已保存')
     await loadList()
   } catch {
@@ -578,8 +620,8 @@ function openTopCreate() {
 async function searchUsers(keyword: string) {
   userLoading.value = true
   try {
-    const res = await userManageApi.listUsers({ keyword, size: 20, role: 'USER' })
-    userOptions.value = res.data?.records || []
+    const res = await userManageApi.searchCustomers(keyword, 20)
+    userOptions.value = res.data || []
   } finally {
     userLoading.value = false
   }
@@ -620,9 +662,8 @@ async function submitManualCreate() {
   })
   manualCreateVisible.value = false
   ElMessage.success('手工待拣货订单已创建')
-  query.value.status = 'PENDING_PICK'
-  await loadList()
-  if (res.data) openPickByOrderId(Number(res.data))
+  await search()
+  if (res.data) openPick(Number(res.data))
 }
 async function batchDelete() {
   if (!selectedIds.value.length) {
@@ -630,8 +671,9 @@ async function batchDelete() {
     return
   }
   try {
-    await ElMessageBox.confirm(`确认批量删除 ${selectedIds.value.length} 个订单？`, '批量删除', { type: 'warning' })
-    await adminOpsApi.orderBatchDelete({ ids: selectedIds.value })
+    const ids = [...selectedIds.value]
+    await confirmDeletion(`选中的 ${ids.length} 个订单`)
+    await adminOpsApi.orderBatchDelete({ ids })
     ElMessage.success('批量删除完成')
     selectedIds.value = []
     await loadList()
@@ -640,51 +682,87 @@ async function batchDelete() {
     if (msg) ElMessage.error(msg)
   }
 }
-async function batchChangeStatus(pickStatus: number) {
-  if (!selectedIds.value.length) {
-    ElMessage.warning('请先勾选订单')
-    return
-  }
-  for (const id of selectedIds.value) {
-    const detail = await adminOpsApi.orderPickDetail(id)
-    const ids = (detail.data?.items || []).map((x: any) => x.itemId)
-    if (!ids.length) continue
-    await adminOpsApi.orderPickBatchStatus(id, { itemIds: ids, pickStatus })
-  }
-  ElMessage.success('批量改状态完成')
-  await loadList()
-}
 function formatDate(date?: string) {
   return date ? new Date(date).toLocaleString('zh-CN') : '-'
 }
 
-function resetQuery() {
-  query.value = { keyword: '', status: 'ALL', dateFrom: '', dateTo: '', current: 1, size: 20 }
-  router.replace({ path: '/admin/order-list' })
-  loadList()
+function changeOrderPage(page: number) {
+  query.value.current = page
+  return loadList()
 }
 
-function syncStatusFromRoute() {
-  const qStatus = route.query.status
-  if (typeof qStatus === 'string' && tabs.some(tab => tab.value === qStatus)) {
-    query.value.status = qStatus
-  } else {
-    query.value.status = 'ALL'
+function search() {
+  const { dateFrom, dateTo } = query.value
+  if (dateFrom && dateTo && dateFrom > dateTo) {
+    ElMessage.warning('结束日期不能早于开始日期')
+    return
   }
-  query.value.current = 1
+  appliedQuery.value = { ...query.value }
+  return changeOrderPage(1)
 }
 
-watch(() => route.query.status, () => {
-  syncStatusFromRoute()
-  loadList()
-})
+function resetQuery() {
+  query.value = emptyQuery('', query.value.size)
+  return search()
+}
 
-watch(packVisible, (v) => {
-  if (!v) packAutoStart.value = false
-})
+watch(() => [props.queue, route.query.orderNo], () => {
+  pickLookupVersion++
+  locatingPick.value = false
+  pickLookupMessage.value = ''
+  pickLocation.value = undefined
+  matchedPick = undefined
+  handoff.value = undefined
+  receiptVisible.value = false
+  pickVisible.value = false
+  quoteVisible.value = false
+  manualCreateVisible.value = false
+  detailItem.value = null
+  query.value = emptyQuery(typeof route.query.orderNo === 'string' ? route.query.orderNo : '')
+  void station.load()
+  void search()
+}, { immediate: true })
 
-onMounted(() => {
-  syncStatusFromRoute()
-  loadList()
+watch([isPicking, () => station.currentCode], async ([picking, warehouse], _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  pickingSlots.value = []
+  if (!picking) return
+  query.value.area = appliedQuery.value.area = ''
+  if (!warehouse) return
+  try {
+    const { data } = await warehouseApi.slots(warehouse)
+    if (active) pickingSlots.value = data || []
+  } catch {
+    // Orders can still be searched by their other filters.
+  }
+}, { immediate: true })
+
+watch(() => station.currentCode, () => {
+  if (isPicking.value) void changeOrderPage(1)
 })
 </script>
+
+
+<style scoped>
+.queue-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; padding: 1rem 0 .125rem; }
+.queue-heading select { appearance: auto; max-width: 14rem; min-height: 1.875rem; padding-block: .125rem; }
+.queue-customer { width: 11rem; }
+.queue-customer :deep(.el-autocomplete) { width: 100%; }
+.queue-customer :deep(.el-input__wrapper) { border-radius: .45rem; box-shadow: inset 0 0 0 1px #bdc9d9; }
+.queue-customer :deep(.el-input__wrapper.is-focus) { box-shadow: inset 0 0 0 1px #005bbf; }
+.queue-customer :deep(.el-input__inner) { border: 0; box-shadow: none; padding: 0; font-size: .8125rem; }
+.admin-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
+.picking-customer { width: 9.5rem; }
+.picking-zone { width: 6.5rem; appearance: auto; }
+.picking-scan .scan-feedback {
+  min-height: 5rem;
+  flex-basis: clamp(17rem, 27%, 24rem);
+  margin-left: auto;
+}
+.picking-scan .scan-controls { flex-basis: 19rem; }
+@media (max-width: 640px) {
+  .picking-scan .scan-feedback { flex-basis: 100%; margin-left: 0; }
+}
+.picking-table td:first-child, .picking-table th:first-child { text-align: center; }
+</style>

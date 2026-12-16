@@ -109,18 +109,18 @@
             v-for="(quote, idx) in results"
             :key="quote.productCode"
             :class="['bg-surface-container-lowest rounded-xl p-5 transition-all duration-200 hover:shadow-lg hover:shadow-slate-200/60 border',
-              idx === 0 ? 'border-primary/20 ring-1 ring-primary/10' : 'border-transparent hover:border-outline-variant/30']"
+              idx === 0 && priceSorted && comparableCurrencies ? 'border-primary/20 ring-1 ring-primary/10' : 'border-transparent hover:border-outline-variant/30']"
           >
             <div class="flex items-start justify-between mb-4">
               <div>
                 <div class="flex items-center gap-2 mb-1">
                   <h4 class="font-bold text-on-surface">{{ quote.productName || quote.productCode }}</h4>
-                  <span v-if="idx === 0" class="px-2 py-0.5 bg-primary/10 text-primary text-xs font-bold rounded-full">最优价格</span>
+                  <span v-if="idx === 0 && priceSorted && comparableCurrencies" class="px-2 py-0.5 bg-primary/10 text-primary text-xs font-bold rounded-full">最优价格</span>
                 </div>
-                <p class="text-xs text-on-surface-variant">时效：{{ quote.aging || '预计 7-14 工作日' }}</p>
+                <p class="text-xs text-on-surface-variant">时效：{{ quote.aging || '未提供' }}</p>
               </div>
               <div class="text-right">
-                <p class="text-2xl font-black text-primary">¥{{ quote.totalAmount || quote.freightAmount }}</p>
+                <p class="text-2xl font-black text-primary">{{ quote.totalAmount ?? quote.freightAmount }} {{ quote.freightCurrencyCode || '' }}</p>
                 <p class="text-xs text-on-surface-variant">计费重 {{ quote.chargeValue }}{{ quote.chargeUnit }}</p>
               </div>
             </div>
@@ -129,9 +129,9 @@
             <div v-if="quote.otherFees?.length" class="mb-4 p-3 bg-surface-container-low rounded-lg">
               <p class="text-xs font-bold text-on-surface-variant mb-2">费用明细</p>
               <div class="space-y-1">
-                <div v-for="fee in quote.otherFees" :key="fee.feeName" class="flex justify-between text-xs">
-                  <span class="text-on-surface-variant">{{ fee.feeName }}</span>
-                  <span class="text-on-surface font-medium">¥{{ fee.feeAmount }}</span>
+                <div v-for="fee in quote.otherFees" :key="fee.feeKindName" class="flex justify-between text-xs">
+                  <span class="text-on-surface-variant">{{ fee.feeKindName }}</span>
+                  <span class="text-on-surface font-medium">{{ fee.amount }} {{ fee.currencyCode || quote.freightCurrencyCode || '' }}</span>
                 </div>
               </div>
             </div>
@@ -155,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { freightApi } from '@/api/freight'
@@ -196,6 +196,7 @@ async function handleTrial() {
   }
   loading.value = true
   results.value = []
+  priceSorted.value = false
   try {
     const res: any = await freightApi.trial(form.value)
     results.value = Array.isArray(res.data) ? res.data : [res.data]
@@ -206,8 +207,17 @@ async function handleTrial() {
   }
 }
 
+const priceSorted = ref(false)
+const comparableCurrencies = computed(() => results.value.length > 0 && !!results.value[0]?.freightCurrencyCode
+  && results.value.every(quote => quote.freightCurrencyCode === results.value[0]?.freightCurrencyCode))
+
 function sortByPrice() {
-  results.value.sort((a, b) => (a.totalAmount || a.freightAmount || 0) - (b.totalAmount || b.freightAmount || 0))
+  if (!comparableCurrencies.value) {
+    ElMessage.warning('币种不同或缺失，无法直接比较价格')
+    return
+  }
+  priceSorted.value = true
+  results.value.sort((a, b) => (a.totalAmount ?? a.freightAmount ?? 0) - (b.totalAmount ?? b.freightAmount ?? 0))
 }
 
 function goForecast(quote: any) {

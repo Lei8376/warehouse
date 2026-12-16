@@ -21,9 +21,13 @@ public interface WmsService {
     WeighResultVO weighAndSnapshot(WeighPackRequest request, Long operatorId);
 
     /**
-     * 分配国际干线单号并完成发货
+     * 分配国际干线单号，等待扫码出库
      */
     void assignShipment(AssignShipmentRequest request, Long operatorId);
+
+    ShipScanResult scanShipment(String trackingNo, Long operatorId);
+
+    record ShipScanResult(String orderNo, String internationalNo, boolean alreadyShipped, String boxNo, boolean orderShipped) {}
 
     /**
      * 分页查询包裹列表（管理员视角）

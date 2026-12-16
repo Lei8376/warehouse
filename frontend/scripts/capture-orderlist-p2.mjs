@@ -35,14 +35,9 @@ const browser = await chromium.launch({ headless: true })
 const context = await browser.newContext({ viewport: { width: 1680, height: 960 } })
 const page = await context.newPage()
 
-await page.addInitScript(() => {
-  localStorage.setItem('access_token', 'mock-token')
-  localStorage.setItem('user_info', JSON.stringify({
-    id: 1,
-    username: 'admin',
-    role: 'ADMIN',
-  }))
-})
+await page.route('**/api/account/access', route => route.fulfill({
+  json: { code: 200, data: { userId: 1, username: 'admin', role: 'ADMIN', modules: ['SHIPPING', 'FINANCE', 'PERSONNEL'] } },
+}))
 
 // 空列表截图：确认顶部 CRUD 入口仍然显示
 await page.route('**/api/admin/ops/orders**', async route => {

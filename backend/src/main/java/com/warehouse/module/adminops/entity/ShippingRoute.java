@@ -13,10 +13,13 @@ import java.time.LocalDateTime;
 public class ShippingRoute {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private BigDecimal minimumFee;
+
     private String routeName;
     private Long regionId;
     private Long expressId;
     private Long defaultCostChannelId;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private BigDecimal weightLimit;
     private Integer isGroupRoute;
     private Integer isRecommended;

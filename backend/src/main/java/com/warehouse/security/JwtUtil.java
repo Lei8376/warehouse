@@ -1,105 +1,77 @@
 package com.warehouse.security;
 
 import io.jsonwebtoken.*;
-import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
-import java.util.HashMap;
-import java.util.Map;
 
-@Slf4j
 @Component
 public class JwtUtil {
 
-    @Value("${jwt.secret}")
-    private String secret;
+    private final SecretKey signingKey;
 
     @Value("${jwt.expiration}")
     private Long expiration;
 
+    @Value("${jwt.staff-expiration}")
+    private Long staffExpiration;
+
     @Value("${jwt.refresh-expiration}")
     private Long refreshExpiration;
 
-    private SecretKey getSigningKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(
-                java.util.Base64.getEncoder().encodeToString(secret.getBytes())
-        );
-        return Keys.hmacShaKeyFor(keyBytes);
+    public JwtUtil(@Value("${jwt.secret:}") String secret, @Value("${server.address:127.0.0.1}") String address) {
+        if (secret.isBlank()) {
+            if (!"127.0.0.1".equals(address) && !"::1".equals(address)) {
+                throw new IllegalStateException("JWT_SECRET must be set when binding to a non-loopback address");
+            }
+            signingKey = Jwts.SIG.HS256.key().build();
+        } else {
+            signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
-    public String generateToken(Long userId, String username, String role) {
-        return generateToken(userId, username, role, expiration);
+    public long accessLifetimeSeconds(String role) {
+        return ("ADMIN".equals(role) || "COMPANY_STAFF".equals(role)
+                ? Math.min(expiration, staffExpiration) : expiration) / 1000;
     }
 
-    public String generateRefreshToken(Long userId, String username, String role) {
-        Map<String, Object> extra = new HashMap<>();
-        extra.put("refresh", true);
-        return generateToken(userId, username, role, refreshExpiration, extra);
+    public String generateToken(Long userId, String username, String role, Integer version) {
+        return issueToken(userId, username, role, version, accessLifetimeSeconds(role) * 1000, false);
     }
 
-    private String generateToken(Long userId, String username, String role, Long ttl) {
-        return generateToken(userId, username, role, ttl, new HashMap<>());
+    public String generateRefreshToken(Long userId, String username, String role, Integer version) {
+        return issueToken(userId, username, role, version, refreshExpiration, true);
     }
 
-    private String generateToken(Long userId, String username, String role, Long ttl, Map<String, Object> extra) {
+    private String issueToken(Long userId, String username, String role, Integer version, long ttl, boolean refresh) {
         Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + ttl);
-
-        JwtBuilder builder = Jwts.builder()
+        return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("username", username)
                 .claim("role", role)
+                .claim("credentialVersion", version == null ? 0 : version)
+                .claim("refresh", refresh)
+                .id(java.util.UUID.randomUUID().toString())
                 .issuedAt(now)
-                .expiration(expiryDate)
-                .signWith(getSigningKey());
-
-        extra.forEach(builder::claim);
-
-        return builder.compact();
+                .expiration(new Date(now.getTime() + ttl))
+                .signWith(signingKey)
+                .compact();
     }
 
     public Claims parseToken(String token) {
         return Jwts.parser()
-                .verifyWith(getSigningKey())
+                .verifyWith(signingKey)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
     }
 
-    public boolean validateToken(String token) {
-        try {
-            parseToken(token);
-            return true;
-        } catch (ExpiredJwtException e) {
-            log.warn("JWT Token 已过期: {}", e.getMessage());
-        } catch (JwtException e) {
-            log.warn("JWT Token 无效: {}", e.getMessage());
-        }
-        return false;
-    }
-
-    public Long getUserIdFromToken(String token) {
-        return Long.valueOf(parseToken(token).getSubject());
-    }
-
-    public String getUsernameFromToken(String token) {
-        return parseToken(token).get("username", String.class);
-    }
-
-    public String getRoleFromToken(String token) {
-        return parseToken(token).get("role", String.class);
-    }
-
-    public boolean isTokenExpired(String token) {
-        try {
-            return parseToken(token).getExpiration().before(new Date());
-        } catch (ExpiredJwtException e) {
-            return true;
-        }
+    public static int credentialVersion(Claims claims) {
+        Integer version = claims.get("credentialVersion", Integer.class);
+        return version == null ? 0 : version;
     }
 }

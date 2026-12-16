@@ -11,6 +11,10 @@ public interface TrackingService {
      */
     TrackingVO queryByOrderId(Long orderId);
 
+    TrackingVO queryForUser(Long orderId, Long userId);
+
+    TrackingVO syncForUser(Long orderId, Long userId);
+
     /**
      * 强制同步单个订单的轨迹（调用货满舱 QueryOrderTracking 接口）
      */

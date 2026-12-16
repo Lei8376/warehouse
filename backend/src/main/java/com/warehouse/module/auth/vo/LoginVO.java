@@ -32,4 +32,6 @@ public class LoginVO {
 
     @Schema(description = "角色：USER/AGENT/ADMIN")
     private String role;
+
+    private java.util.List<com.warehouse.security.CompanyModule> modules;
 }

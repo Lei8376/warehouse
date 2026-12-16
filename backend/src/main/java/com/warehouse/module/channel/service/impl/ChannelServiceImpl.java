@@ -35,7 +35,7 @@ public class ChannelServiceImpl implements ChannelService {
     public List<LogisticsChannel> listActiveChannels() {
         return channelMapper.selectList(
                 new LambdaQueryWrapper<LogisticsChannel>()
-                        .eq(LogisticsChannel::getStatus, 1)
+                        .eq(LogisticsChannel::getStatus, 1).eq(LogisticsChannel::getArchived, 0)
                         .orderByAsc(LogisticsChannel::getSortOrder)
         );
     }

@@ -16,13 +16,14 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/admin/agent")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('MODULE_SHIPPING')")
 public class AdminAgentController {
 
     private final AgentService agentService;
 
     @Operation(summary = "创建货代", description = "为指定用户创建货代身份（该用户角色将同步改为 AGENT）")
     @PostMapping("/create")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING') and hasAuthority('MODULE_PERSONNEL')")
     public Result<AgentVO> createAgent(
             @RequestParam Long userId,
             @Valid @RequestBody RegisterAgentDTO dto) {

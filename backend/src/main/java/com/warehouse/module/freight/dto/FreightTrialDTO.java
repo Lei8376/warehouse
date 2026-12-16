@@ -12,6 +12,7 @@ public class FreightTrialDTO {
 
     @NotBlank(message = "目的国代码不能为空")
     @Schema(description = "目的国家代码（2位，如 US / RU / DE）", example = "US")
+    @jakarta.validation.constraints.Pattern(regexp = "[a-zA-Z]{2}", message = "请选择两位目的国家代码")
     private String countryCode;
 
     @Schema(description = "省/州", example = "California")

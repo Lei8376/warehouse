@@ -1,7 +1,11 @@
 package com.warehouse.module.order.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -13,37 +17,19 @@ public class CreateOrderDTO {
 
     @NotEmpty(message = "请至少选择一个包裹")
     @Schema(description = "选中的包裹ID列表（多包裹合并）", requiredMode = Schema.RequiredMode.REQUIRED)
-    private List<Long> parcelIds;
+    @Size(max = 100, message = "单次集运最多选择 100 个包裹")
+    private List<@NotNull @Positive Long> parcelIds;
 
-    @Schema(description = "地址簿ID（优先使用该地址填充收件信息）")
-    private Long addressId;
-
-    @Schema(description = "物流渠道ID，可为空（后台后选渠道）")
+    @NotNull(message = "请选择运输线路") @Positive
+    @Schema(description = "适用于目的国家或地区的运输线路ID")
     private Long channelId;
 
-    @Schema(description = "收件人姓名")
-    private String receiverName;
+    @NotNull(message = "请填写商品申报") @Valid
+    private CustomerShippingDeclaration declaration;
 
-    @Schema(description = "收件人电话")
-    private String receiverPhone;
-
-    @Schema(description = "收件人护照")
-    private String receiverPassport;
-
-    @Schema(description = "收件人邮编")
-    private String receiverPostCode;
-
-    @Schema(description = "收件国家")
-    private String receiverCountry;
-
-    @Schema(description = "收件省/州")
-    private String receiverProvince;
-
-    @Schema(description = "收件城市")
-    private String receiverCity;
-
-    @Schema(description = "收件地址")
-    private String receiverAddress;
+    @NotNull(message = "请选择本次集运收件地址")
+    @Positive(message = "收件地址无效")
+    private Long addressId;
 
     @Schema(description = "申报价值")
     private BigDecimal declaredValue;

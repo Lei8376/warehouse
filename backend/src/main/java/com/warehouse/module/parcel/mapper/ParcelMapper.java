@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.warehouse.module.parcel.entity.Parcel;
 import com.warehouse.module.parcel.vo.ParcelVO;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -18,6 +19,20 @@ public interface ParcelMapper extends BaseMapper<Parcel> {
 
     @Select("SELECT * FROM parcel WHERE tracking_no = #{trackingNo} AND deleted = 0 LIMIT 1")
     Parcel findByTrackingNo(@Param("trackingNo") String trackingNo);
+
+    @Select("SELECT * FROM parcel WHERE (repack_no = #{trackingNo} OR tracking_no = #{trackingNo}) AND deleted = 0 ORDER BY (repack_no IS NOT NULL AND repack_no = #{trackingNo}) DESC LIMIT 1")
+    Parcel findByWorkTrackingNo(@Param("trackingNo") String trackingNo);
+
+    @Select("SELECT * FROM parcel WHERE tracking_no = #{trackingNo} AND deleted = 0 LIMIT 1 FOR UPDATE")
+    Parcel lockByTrackingNo(@Param("trackingNo") String trackingNo);
+
+    @Insert("""
+            INSERT INTO parcel (user_id, agent_id, tracking_no, system_no, warehouse_code, status, is_abnormal, quantity)
+            VALUES (0, 0, #{trackingNo}, #{systemNo}, #{warehouseCode}, 10, 0, 1)
+            ON DUPLICATE KEY UPDATE id = id
+            """)
+    void ensureUnclaimed(@Param("trackingNo") String trackingNo, @Param("systemNo") String systemNo,
+                         @Param("warehouseCode") String warehouseCode);
 
     @Update("UPDATE parcel SET status = #{status}, shelf_no = #{shelfNo}, in_time = #{inTime}, " +
             "in_operator = #{operatorId}, updated_at = NOW() WHERE id = #{id}")

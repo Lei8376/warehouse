@@ -6,6 +6,7 @@ import com.warehouse.module.order.dto.CreateOrderDTO;
 import com.warehouse.module.order.service.OrderService;
 import com.warehouse.module.order.vo.OrderVO;
 import com.warehouse.security.SecurityUtil;
+import com.warehouse.module.payment.WechatPaymentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -14,7 +15,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import com.warehouse.module.cancellation.ParcelCancellationService;
 import java.math.BigDecimal;
+import java.util.List;
 
 @Tag(name = "打包订单", description = "多包裹合并下单、预估运费、支付、取消")
 @RestController
@@ -24,12 +27,19 @@ import java.math.BigDecimal;
 public class OrderController {
 
     private final OrderService orderService;
+    private final ParcelCancellationService cancellations;
+    private final WechatPaymentService wechatPayments;
 
     @Operation(summary = "创建打包订单", description = "多包裹合并，选择渠道和增值服务")
     @PostMapping("/create")
     public Result<OrderVO> createOrder(@Valid @RequestBody CreateOrderDTO dto) {
         Long userId = SecurityUtil.getCurrentUserId();
         return Result.success(orderService.createOrder(userId, dto));
+    }
+
+    @GetMapping("/shipping-options")
+    public Result<List<OrderService.ShippingOption>> shippingOptions(@RequestParam String country) {
+        return Result.success(orderService.shippingOptions(country, false));
     }
 
     @Operation(summary = "预估运费", description = "下单前预估运费参考（实际以称重快照为准）")
@@ -53,25 +63,37 @@ public class OrderController {
     public Result<IPage<OrderVO>> myList(
             @RequestParam(defaultValue = "1") Integer current,
             @RequestParam(defaultValue = "10") Integer size,
-            @RequestParam(required = false) Integer status) {
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) String stage) {
         Long userId = SecurityUtil.getCurrentUserId();
-        return Result.success(orderService.myOrderList(userId, current, size, status));
+        return Result.success(orderService.myOrderList(userId, current, size, status, stage));
     }
 
-    @Operation(summary = "支付订单（预留框架）",
-            description = "当前为模拟支付，后期接入微信支付后此接口替换为统一下单获取prepay_id")
+    @GetMapping("/wechat-pay-enabled")
+    public Result<Boolean> wechatPayEnabled() {
+        return Result.success(wechatPayments.isEnabled());
+    }
+
     @PostMapping("/{orderId}/pay")
-    public Result<Void> pay(@PathVariable Long orderId) {
-        Long userId = SecurityUtil.getCurrentUserId();
-        orderService.mockPay(orderId, userId);
-        return Result.success();
+    public Result<WechatPaymentService.Checkout> pay(@PathVariable Long orderId) {
+        return Result.success(wechatPayments.start(orderId, SecurityUtil.getCurrentUserId()));
     }
 
-    @Operation(summary = "取消订单", description = "仅待支付订单可取消，取消后包裹恢复为已入库状态")
+    @PostMapping("/{orderId}/pay/refresh")
+    public Result<Boolean> refreshPayment(@PathVariable Long orderId) {
+        return Result.success(wechatPayments.refresh(orderId, SecurityUtil.getCurrentUserId()));
+    }
+
+    @PostMapping("/{orderId}/pay/close")
+    public Result<Boolean> closePayment(@PathVariable Long orderId) {
+        return Result.success(wechatPayments.closeCheckout(orderId, SecurityUtil.getCurrentUserId()));
+    }
+
+    @Operation(summary = "取消订单", description = "已进入承运商建单流程的订单由仓库核销面单后处理取消")
     @PostMapping("/{orderId}/cancel")
-    public Result<Void> cancel(@PathVariable Long orderId) {
+    public Result<Void> cancel(@PathVariable Long orderId, @RequestBody ParcelCancellationService.Cancellation request) {
         Long userId = SecurityUtil.getCurrentUserId();
-        orderService.cancelOrder(orderId, userId);
+        cancellations.cancel(orderId, userId, request);
         return Result.success();
     }
 }

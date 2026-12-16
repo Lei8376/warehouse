@@ -76,10 +76,10 @@ export default {
         full:    '9999px',
       },
       fontFamily: {
-        sans:     ['Plus Jakarta Sans', 'Noto Sans SC', 'sans-serif'],
-        headline: ['Plus Jakarta Sans', 'sans-serif'],
-        body:     ['Plus Jakarta Sans', 'sans-serif'],
-        label:    ['Plus Jakarta Sans', 'sans-serif'],
+        sans:     ['var(--app-font-sans)'],
+        headline: ['var(--app-font-sans)'],
+        body:     ['var(--app-font-sans)'],
+        label:    ['var(--app-font-sans)'],
       },
       boxShadow: {
         'primary-sm': '0 2px 8px 0 rgba(0,91,191,0.12)',

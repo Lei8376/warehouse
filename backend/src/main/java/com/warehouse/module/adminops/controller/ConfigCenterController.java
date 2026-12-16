@@ -3,6 +3,7 @@ package com.warehouse.module.adminops.controller;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.warehouse.common.BusinessException;
 import com.warehouse.common.Result;
+import com.warehouse.module.adminops.service.RouteCatalog;
 import com.warehouse.module.adminops.dto.ShippingRouteSaveRequest;
 import com.warehouse.module.adminops.entity.BoxSpec;
 import com.warehouse.module.adminops.entity.InsuranceConfig;
@@ -14,9 +15,13 @@ import com.warehouse.module.adminops.mapper.InsuranceConfigMapper;
 import com.warehouse.module.adminops.mapper.PackServiceFeeMapper;
 import com.warehouse.module.adminops.mapper.RoutePriceRangeMapper;
 import com.warehouse.module.adminops.mapper.ShippingRouteMapper;
+import com.warehouse.module.adminops.service.WarehouseWorkflow;
 import com.warehouse.module.order.entity.PackOrderBox;
 import com.warehouse.module.order.mapper.PackOrderBoxMapper;
 import lombok.RequiredArgsConstructor;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,13 +34,30 @@ import java.util.Map;
 @RestController
 @RequestMapping("/admin/ops/config")
 @RequiredArgsConstructor
+@PreAuthorize("hasAuthority('MODULE_SHIPPING')")
 public class ConfigCenterController {
+    private final RouteCatalog catalog;
     private final BoxSpecMapper boxSpecMapper;
     private final ShippingRouteMapper shippingRouteMapper;
     private final RoutePriceRangeMapper routePriceRangeMapper;
     private final PackServiceFeeMapper packServiceFeeMapper;
     private final InsuranceConfigMapper insuranceConfigMapper;
     private final PackOrderBoxMapper packOrderBoxMapper;
+    private final WarehouseWorkflow warehouseWorkflow;
+
+    public record PackageSignSetting(@NotNull Boolean enabled) {}
+
+    @GetMapping("/package-sign")
+    public Result<PackageSignSetting> packageSignSetting() {
+        return Result.success(new PackageSignSetting(warehouseWorkflow.isPackageSignEnabled()));
+    }
+
+    @PutMapping("/package-sign")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<PackageSignSetting> updatePackageSignSetting(@Valid @RequestBody PackageSignSetting setting) {
+        warehouseWorkflow.updatePackageSign(setting.enabled());
+        return Result.success(setting);
+    }
 
     @GetMapping("/options")
     public Result<Map<String, Object>> options() {
@@ -45,7 +67,7 @@ public class ConfigCenterController {
         data.put("routes", shippingRouteMapper.selectList(new LambdaQueryWrapper<ShippingRoute>()
                 .eq(ShippingRoute::getDeleted, 0).eq(ShippingRoute::getEnabled, 1).orderByAsc(ShippingRoute::getSortOrder).orderByDesc(ShippingRoute::getId)));
         data.put("packServiceFees", packServiceFeeMapper.selectList(new LambdaQueryWrapper<PackServiceFee>()
-                .eq(PackServiceFee::getDeleted, 0).eq(PackServiceFee::getEnabled, 1).orderByDesc(PackServiceFee::getId)));
+                .eq(PackServiceFee::getDeleted, 0).eq(PackServiceFee::getEnabled, 1).ne(PackServiceFee::getCategory, "MATERIAL").orderByDesc(PackServiceFee::getId)));
         data.put("insuranceConfigs", insuranceConfigMapper.selectList(new LambdaQueryWrapper<InsuranceConfig>()
                 .eq(InsuranceConfig::getDeleted, 0).eq(InsuranceConfig::getEnabled, 1).orderByDesc(InsuranceConfig::getId)));
         return Result.success(data);
@@ -61,6 +83,10 @@ public class ConfigCenterController {
 
     @PostMapping("/box-specs")
     public Result<BoxSpec> saveBoxSpec(@RequestBody BoxSpec req) {
+        if (req.getBoxName()==null || req.getBoxName().isBlank() ||
+                java.util.stream.Stream.of(req.getLength(),req.getWidth(),req.getHeight()).anyMatch(n->n==null || n.signum()<=0)
+                || req.getPrice()==null || req.getPrice().signum()<0 || req.getCost()!=null && req.getCost().signum()<0
+                || req.getTareKg()!=null && req.getTareKg().signum()<0) throw new BusinessException("请核对箱名、尺寸、自重和费用");
         if (req.getId() == null) boxSpecMapper.insert(req);
         else boxSpecMapper.updateById(req);
         return Result.success(boxSpecMapper.selectById(req.getId()));
@@ -95,18 +121,23 @@ public class ConfigCenterController {
                 .orderByAsc(ShippingRoute::getSortOrder).orderByDesc(ShippingRoute::getId));
         List<Map<String, Object>> data = routes.stream().map(r -> {
             Map<String, Object> m = new HashMap<>();
+            var c = catalog.channel(r.getDefaultCostChannelId());
+            if (c != null && Integer.valueOf(1).equals(c.getArchived())) return m;
+            m.put("channel", catalog.display(c));
             m.put("route", r);
             m.put("priceRanges", routePriceRangeMapper.selectList(new LambdaQueryWrapper<RoutePriceRange>()
                     .eq(RoutePriceRange::getRouteId, r.getId()).eq(RoutePriceRange::getDeleted, 0).orderByAsc(RoutePriceRange::getStartWeight)));
             return m;
         }).toList();
-        return Result.success(data);
+        return Result.success(data.stream().filter(item -> !item.isEmpty()).toList());
     }
 
     @PostMapping("/shipping-routes")
     @Transactional(rollbackFor = Exception.class)
     public Result<Long> saveRoute(@RequestBody ShippingRouteSaveRequest req) {
+        catalog.prepare(req);
         ShippingRoute route = new ShippingRoute();
+        route.setMinimumFee(defDecimal(req.getMinimumFee(), BigDecimal.ZERO));
         route.setId(req.getId());
         route.setRouteName(req.getRouteName());
         route.setRegionId(req.getRegionId());
@@ -148,16 +179,21 @@ public class ConfigCenterController {
     }
 
     @PostMapping("/shipping-routes/{id}/toggle")
+    @Transactional
     public Result<Void> toggleRoute(@PathVariable Long id, @RequestParam Integer enabled) {
         ShippingRoute route = shippingRouteMapper.selectById(id);
         if (route == null || route.getDeleted() == 1) throw new BusinessException("线路不存在");
+        if (enabled != 0 && enabled != 1) throw new BusinessException("无效的状态");
+        if (!catalog.enable(id, enabled)) return Result.success();
         route.setEnabled(enabled);
         shippingRouteMapper.updateById(route);
         return Result.success();
     }
 
     @DeleteMapping("/shipping-routes/{id}")
+    @Transactional
     public Result<Void> deleteRoute(@PathVariable Long id) {
+        catalog.retire(id);
         long ref = packOrderBoxMapper.selectCount(new LambdaQueryWrapper<PackOrderBox>().eq(PackOrderBox::getRouteId, id));
         if (ref > 0) throw new BusinessException("已被历史订单引用，不能删除，请改为禁用");
         ShippingRoute route = shippingRouteMapper.selectById(id);
@@ -178,6 +214,7 @@ public class ConfigCenterController {
 
     @PostMapping("/pack-service-fees")
     public Result<PackServiceFee> savePackServiceFee(@RequestBody PackServiceFee req) {
+        if (req.getPrice()==null || req.getPrice().signum()<0 || req.getName()==null || req.getName().isBlank()) throw new BusinessException("请核对名称及价格");
         if (req.getId() == null) packServiceFeeMapper.insert(req);
         else packServiceFeeMapper.updateById(req);
         return Result.success(packServiceFeeMapper.selectById(req.getId()));
@@ -214,6 +251,10 @@ public class ConfigCenterController {
 
     @PostMapping("/insurance-configs")
     public Result<InsuranceConfig> saveInsuranceConfig(@RequestBody InsuranceConfig req) {
+        if (req.getName()==null || req.getName().isBlank() || req.getMaxAmount()!=null && req.getMaxAmount().signum()<0
+                || !("FIXED".equals(req.getInsuranceType()) && req.getFixedAmount()!=null && req.getFixedAmount().signum()>=0
+                    || "PERCENT".equals(req.getInsuranceType()) && req.getPercent()!=null && req.getPercent().signum()>=0
+                    && req.getPercent().compareTo(BigDecimal.ONE)<=0)) throw new BusinessException("请核对保险名称、价格和上限");
         if (req.getId() == null) insuranceConfigMapper.insert(req);
         else insuranceConfigMapper.updateById(req);
         return Result.success(insuranceConfigMapper.selectById(req.getId()));
@@ -259,7 +300,7 @@ public class ConfigCenterController {
 
         BigDecimal fee = BigDecimal.ZERO;
         List<RoutePriceRange> ranges = routePriceRangeMapper.selectList(new LambdaQueryWrapper<RoutePriceRange>()
-                .eq(RoutePriceRange::getRouteId, route.getId()).eq(RoutePriceRange::getDeleted, 0));
+                .eq(RoutePriceRange::getRouteId, route.getId()).eq(RoutePriceRange::getDeleted, 0).orderByAsc(RoutePriceRange::getStartWeight));
         RoutePriceRange hit = ranges.stream().filter(r ->
                 rounded.compareTo(defDecimal(r.getStartWeight(), BigDecimal.ZERO)) >= 0
                         && rounded.compareTo(defDecimal(r.getEndWeight(), new BigDecimal("999999"))) <= 0
@@ -284,8 +325,12 @@ public class ConfigCenterController {
         data.put("weightLimit", route.getWeightLimit());
         data.put("volumeWeight", volumeWeight);
         data.put("billingWeight", rounded);
-        data.put("routeFee", fee);
-        data.put("overWeightLimit", route.getWeightLimit() != null && rounded.compareTo(route.getWeightLimit()) > 0);
+        data.put("routeFee", fee.max(defDecimal(route.getMinimumFee(), BigDecimal.ZERO)));
+        var channel = catalog.channel(route.getDefaultCostChannelId());
+        data.put("overWeightLimit", route.getWeightLimit()!=null && route.getWeightLimit().signum()>0 && actualWeight.compareTo(route.getWeightLimit())>0
+                || channel!=null && channel.getMinWeightKg()!=null && actualWeight.compareTo(channel.getMinWeightKg())<0);
+        data.put("overLengthLimit", channel!=null && channel.getLongestSideCm()!=null && channel.getLongestSideCm().signum()>0
+                && lengthCm.max(widthCm).max(heightCm).compareTo(channel.getLongestSideCm())>0);
         return Result.success(data);
     }
 

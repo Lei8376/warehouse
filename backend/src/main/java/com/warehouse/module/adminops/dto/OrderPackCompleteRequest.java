@@ -13,6 +13,7 @@ public class OrderPackCompleteRequest {
     @Data
     public static class BoxItem {
         private String boxNo;
+        private List<Long> itemIds;
         private String trackingNo;
         private Long boxSpecId;
         private Long routeId;

@@ -6,7 +6,13 @@ import com.warehouse.module.parcel.vo.ParcelVO;
 
 public interface ParcelService {
 
-    void forecast(Long userId, ParcelForecastDTO dto);
+    record AvailableSlot(String code, String warehouseCode, String warehouseName) {}
+
+    java.util.List<AvailableSlot> availableSlots();
+
+    record ForecastResult(boolean claimed, boolean inStock, int status) {}
+
+    ForecastResult forecast(Long userId, ParcelForecastDTO dto);
 
     IPage<ParcelVO> myParcelList(Long userId, Integer current, Integer size, Integer status);
 

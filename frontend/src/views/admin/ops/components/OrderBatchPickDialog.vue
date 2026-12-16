@@ -39,13 +39,14 @@
       <canvas ref="canvasRef" class="hidden"></canvas>
       <div class="flex gap-2 justify-end">
         <el-button @click="closeCamera">关闭</el-button>
-        <el-button type="primary" @click="takePhoto">拍照</el-button>
+        <el-button type="primary" @keydown.enter.prevent @click="takePhoto">拍照（{{ photoShortcutLabel }}）</el-button>
       </div>
     </div>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
+import { usePhotoShortcut } from './usePhotoShortcut'
 import { ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminOpsApi } from '@/api/adminOps'
@@ -121,6 +122,11 @@ function closeCamera() {
   stream = null
   cameraVisible.value = false
 }
+const photoShortcutLabel = usePhotoShortcut(() => {
+  const video = videoRef.value
+  return Boolean(cameraVisible.value && video?.videoWidth && video.getClientRects().length)
+}, takePhoto)
+
 function takePhoto() {
   const video = videoRef.value
   const canvas = canvasRef.value

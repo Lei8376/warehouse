@@ -1,5 +1,6 @@
 package com.warehouse.module.order.vo;
 
+import com.warehouse.module.shipment.vo.ShipmentBoxTracking;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -17,6 +18,15 @@ public class OrderVO {
     private Long agentId;
     private Long channelId;
     private String channelName;
+    private String receiverName;
+    private String receiverPhone;
+    private String receiverAddressLabel;
+    private List<String> parcelTrackingNos;
+    private Integer boxCount;
+    private BigDecimal paidAmount;
+    private String internationalNo;
+    private List<ShipmentBoxTracking> shippingBoxes;
+    private String carrier;
 
     @Schema(description = "增值服务：去外包装")
     private Integer svcRemovePackage;
@@ -35,6 +45,7 @@ public class OrderVO {
 
     @Schema(description = "订单总金额")
     private BigDecimal totalAmount;
+    private BigDecimal payableAmount;
 
     @Schema(description = "订单状态")
     private Integer status;
@@ -43,6 +54,8 @@ public class OrderVO {
 
     @Schema(description = "支付状态")
     private Integer payStatus;
+
+    private boolean warehouseCancellationRequired;
 
     private LocalDateTime payTime;
     private LocalDateTime createdAt;
@@ -57,7 +70,7 @@ public class OrderVO {
             case 20 -> "待打包";
             case 30 -> "待报价";
             case 40 -> "待支付";
-            case 50 -> "待确认";
+            case 50 -> "待确认到账";
             case 60 -> "待发货";
             case 70 -> "已发货";
             case 80 -> "已完成";

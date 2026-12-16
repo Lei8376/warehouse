@@ -2,7 +2,9 @@ package com.warehouse.module.parcel.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -17,16 +19,23 @@ public class ParcelForecastDTO {
 
     @NotBlank(message = "快递单号不能为空")
     @Schema(description = "国内快递单号", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Size(max = 64, message = "快递单号最多 64 个字符")
     private String trackingNo;
 
+    @Size(max = 32, message = "库位编号最多 32 个字符")
+    private String preferredSlotCode;
+
     @Schema(description = "国内快递公司（如：顺丰、韵达）")
+    @Size(max = 50, message = "快递公司名称最多 50 个字符")
     private String carrier;
 
     @Schema(description = "物品名称（可选，预报阶段可不填）")
+    @Size(max = 255, message = "物品名称最多 255 个字符")
     private String goodsName;
 
     @DecimalMin(value = "0", message = "申报价值不能为负数")
     @Schema(description = "申报总价值（元，内部汇总用）")
+    @Digits(integer = 8, fraction = 2, message = "申报价值最多八位整数和两位小数")
     private BigDecimal declaredValue;
 
     @Min(value = 1, message = "件数不能小于1")
@@ -34,6 +43,7 @@ public class ParcelForecastDTO {
     private Integer quantity;
 
     @Schema(description = "用户备注")
+    @Size(max = 500, message = "备注最多 500 个字符")
     private String remark;
 
     // ===== 收件人信息（对应邮政接口 receiver 节点） =====

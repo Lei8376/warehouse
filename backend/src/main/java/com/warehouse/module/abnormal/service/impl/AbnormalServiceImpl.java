@@ -42,9 +42,14 @@ public class AbnormalServiceImpl implements AbnormalService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AbnormalTicketVO create(CreateAbnormalDTO dto, Long operatorId) {
-        Parcel parcel = parcelMapper.selectById(dto.getParcelId());
-        if (parcel == null || parcel.getDeleted() == 1) {
+        Parcel parcel = parcelMapper.selectOne(new LambdaQueryWrapper<Parcel>()
+                .eq(Parcel::getId, dto.getParcelId()).last("FOR UPDATE"));
+        if (parcel == null) {
             throw new BusinessException("包裹不存在");
+        }
+
+        if (dto.isRequireInStock() && !Integer.valueOf(Parcel.Status.IN_STOCK).equals(parcel.getStatus())) {
+            throw new BusinessException("包裹已不在库存中，请刷新列表");
         }
 
         Long existCount = ticketMapper.selectCount(
@@ -61,7 +66,7 @@ public class AbnormalServiceImpl implements AbnormalService {
         ticket.setParcelId(dto.getParcelId());
         ticket.setOrderNo(dto.getOrderNo());
         ticket.setAbnormalType(dto.getAbnormalType());
-        ticket.setDescription(dto.getDescription());
+        ticket.setDescription(dto.getDescription().strip());
         ticket.setStatus(AbnormalTicket.Status.WAITING_CONFIRM);
         ticket.setHandlerId(operatorId);
         ticketMapper.insert(ticket);
@@ -71,6 +76,7 @@ public class AbnormalServiceImpl implements AbnormalService {
                 .eq(Parcel::getId, dto.getParcelId())
                 .set(Parcel::getIsAbnormal, 1)
                 .set(Parcel::getAbnormalType, dto.getAbnormalType())
+                .set(Parcel::getAbnormalRemark, ticket.getDescription())
                 .set(Parcel::getAbnormalTicketId, ticket.getId())
         );
 

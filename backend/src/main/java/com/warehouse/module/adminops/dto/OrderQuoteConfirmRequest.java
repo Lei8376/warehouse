@@ -1,5 +1,6 @@
 package com.warehouse.module.adminops.dto;
 
+import com.warehouse.integration.huomc.HuoMcShipmentDetails;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -7,6 +8,8 @@ import java.util.List;
 
 @Data
 public class OrderQuoteConfirmRequest {
+    private Long channelId;
+    private HuoMcShipmentDetails shipmentDetails;
     private String billingMethod;
     private BigDecimal remoteFee;
     private BigDecimal overweightFee;

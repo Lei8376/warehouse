@@ -16,11 +16,13 @@ public class PackOrderItem {
     private Long id;
     private Long orderId;
     private Long parcelId;
+    private Long packedBoxId;
     private Integer pickStatus;
     private LocalDateTime pickedAt;
     private Long pickedBy;
     private Integer packStatus;
     private LocalDateTime packedAt;
     private BigDecimal itemWeight;
+    private BigDecimal pickWeight;
     private String shelfNoSnapshot;
 }

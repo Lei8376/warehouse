@@ -1,96 +1,29 @@
 <template>
-  <div class="page-container h-full flex flex-col gap-0">
-    <!-- 顶部标题 -->
-    <div class="flex items-center justify-between mb-4 flex-shrink-0">
-      <div>
-        <h2 class="page-title">仓库管理</h2>
-        <p class="page-subtitle">管理仓库信息及库位配置，支持增删改查与批量操作</p>
-      </div>
-    </div>
-
-    <!-- 主体两栏布局 -->
-    <div class="flex gap-4 flex-1 min-h-0">
-
-      <!-- ===== 左栏：仓库列表 ===== -->
-      <div class="w-72 flex-shrink-0 flex flex-col gap-3">
-        <!-- 搜索 + 新增 -->
-        <div class="flex gap-2">
-          <input v-model="whKeyword" @input="debouncedLoadWh" type="text"
-            placeholder="搜索仓库..." class="input-field flex-1 h-9 text-sm" />
-          <button @click="openWhDialog(null)" class="btn-primary px-3 h-9 flex items-center gap-1 text-sm">
-            <span class="material-symbols-outlined text-base">add</span>新增
-          </button>
-        </div>
-
-        <!-- 仓库卡片列表 -->
-        <div class="flex-1 overflow-y-auto space-y-2 pr-1">
-          <div v-if="whLoading" class="flex justify-center py-8 text-outline text-sm">
-            <span class="material-symbols-outlined animate-spin mr-1.5">progress_activity</span>加载中...
-          </div>
-          <div v-else-if="warehouses.length === 0" class="flex flex-col items-center gap-2 py-8 text-outline text-sm">
-            <span class="material-symbols-outlined text-4xl">warehouse</span>
-            <p>暂无仓库，点击新增</p>
-          </div>
-          <div v-for="wh in warehouses" :key="wh.id"
-            @click="selectWarehouse(wh)"
-            :class="['cursor-pointer rounded-2xl p-3.5 border transition-all',
-              selectedWh?.id === wh.id
-                ? 'border-primary bg-primary/8 shadow-primary-sm'
-                : 'border-surface-container-low bg-surface-container-lowest hover:border-primary/30 hover:bg-surface-container']">
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2">
-                  <p class="font-bold text-on-surface text-sm truncate">{{ wh.name }}</p>
-                  <span :class="['text-[10px] px-1.5 py-0.5 rounded-full font-bold flex-shrink-0',
-                    wh.status === 1 ? 'bg-green-100 text-green-700' : 'bg-surface-container-high text-outline']">
-                    {{ wh.status === 1 ? '启用' : '停用' }}
-                  </span>
-                </div>
-                <p class="text-xs text-outline mt-0.5 font-mono">{{ wh.code }}</p>
-                <p v-if="wh.city || wh.province" class="text-[11px] text-outline mt-0.5 truncate">
-                  {{ [wh.province, wh.city, wh.district].filter(Boolean).join(' ') }}
-                </p>
-                <p v-if="wh.managerName" class="text-[11px] text-outline mt-0.5 truncate">
-                  <span class="material-symbols-outlined text-[11px] align-middle">person</span>
-                  {{ wh.managerName }}
-                  <span v-if="wh.managerPhone" class="ml-1">{{ wh.managerPhone }}</span>
-                </p>
-              </div>
-              <div class="flex flex-col gap-1">
-                <button @click.stop="openWhDialog(wh)"
-                  class="w-7 h-7 rounded-lg flex items-center justify-center text-outline hover:text-primary hover:bg-primary/10 transition-colors">
-                  <span class="material-symbols-outlined text-sm">edit</span>
-                </button>
-                <button @click.stop="deleteWarehouse(wh)"
-                  class="w-7 h-7 rounded-lg flex items-center justify-center text-outline hover:text-error hover:bg-error/10 transition-colors">
-                  <span class="material-symbols-outlined text-sm">delete</span>
-                </button>
-              </div>
-            </div>
-            <div v-if="whSlotStats[wh.code]" class="mt-2 flex gap-3 text-[11px]">
-              <span class="text-outline">
-                总 <span class="font-bold text-on-surface">{{ whSlotStats[wh.code].total }}</span> 位
-              </span>
-              <span class="text-green-600">
-                空闲 <span class="font-bold">{{ whSlotStats[wh.code].free }}</span>
-              </span>
-              <span class="text-primary">
-                占用 <span class="font-bold">{{ whSlotStats[wh.code].occupied }}</span>
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- ===== 右栏：库位管理 ===== -->
-      <div class="flex-1 min-w-0 flex flex-col gap-3">
-        <!-- 未选择仓库提示 -->
-        <div v-if="!selectedWh" class="flex flex-col items-center justify-center h-full gap-4 text-outline">
-          <span class="material-symbols-outlined text-6xl opacity-30">shelves</span>
-          <p class="text-sm">← 请先选择左侧仓库查看库位</p>
-        </div>
-
-        <template v-else>
+  <SettingsShell title="仓库配置" v-model:tab="tab" :tabs="['仓库信息','分区管理','库位管理']" @refresh="refresh">
+    <template v-if="tab !== '仓库信息' && warehouses.length" #tools>
+      <label class="cfg-actions">
+        <span>操作仓库</span>
+        <select class="cfg-input" :value="selectedWh?.id" @change="choose(Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="wh in warehouses" :key="wh.id" :value="wh.id">{{ wh.name }}</option>
+        </select>
+      </label>
+    </template>
+    <template #actions><button v-if="tab==='仓库信息'" class="primary" @click="openWhDialog(null)">新增仓库</button><button v-if="tab==='分区管理' && selectedWh" class="primary" @click="addZone">新建分区</button></template>
+    <template v-if="tab==='仓库信息'" #search>
+      <form class="cfg-filter" @submit.prevent="query=whKeyword.trim()"><input type="search" v-model="whKeyword" class="cfg-input w-64" placeholder="仓库名称或编码"/><button class="primary">查询</button><button type="button" @click="query=whKeyword=''">重置</button></form>
+    </template>
+    <ConfigTable v-if="tab==='仓库信息'" :rows="filtered" :loading="whLoading" clickable @open="openWhDialog">
+      <template #head><th>仓库名称</th><th>仓库编码</th><th>联系人</th><th>空闲 / 总库位</th><th style="width:90px">状态</th><th style="width:202px">操作</th></template>
+      <template #default="{row:w}"><td :title="w.name" class="font-semibold">{{w.name}}</td><td>{{w.code}}</td><td :title="w.managerPhone">{{w.managerName||'—'}}</td><td>{{whSlotStats[w.code]?.free??'—'}} / {{whSlotStats[w.code]?.total??'—'}}</td>
+      <td><span class="cfg-tag" :class="{on:w.status}">{{w.status?'已启用':'已停用'}}</span></td>
+      <td @click.stop><button @click="selectWarehouse(w);tab='库位管理'">查看库位</button><button @click="openWhDialog(w)">修改</button><button class="danger" @click="deleteWarehouse(w)">删除</button></td></template>
+    </ConfigTable>
+    <div v-else-if="!selectedWh" class="cfg-panel cfg-note">请先新增仓库</div>
+    <ConfigTable v-else-if="tab==='分区管理'" :rows="zones" :loading="slotLoading" empty="此仓库暂无分区，请先新建分区">
+      <template #head><th>分区</th><th>总库位</th><th>已占用</th><th>操作</th></template>
+      <template #default="{row:z}"><td>{{z.code}}</td><td>{{z.total}}</td><td>{{z.occupied}}</td><td><button @click="activeZone=z.code;tab='库位管理'">查看库位</button><button @click="activeZone=z.code;openBatchGenDialog()">批量生成</button></td></template>
+    </ConfigTable>
+    <section v-else class="cfg-panel flex min-h-0 flex-1 flex-col gap-4">
           <!-- 库位操作栏 -->
           <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
             <div class="flex items-center gap-2 flex-1 min-w-0">
@@ -99,10 +32,15 @@
               <span class="text-xs text-outline font-mono">{{ selectedWh.code }}</span>
             </div>
             <div class="flex flex-wrap gap-2">
-              <button @click="openSlotDialog(null)" class="btn-primary text-sm flex items-center gap-1.5 h-8 px-3">
+              <button class="btn-secondary text-sm h-8 px-3" @click="addZone">新建分区</button>
+              <select v-model="activeZone" @change="selectedSlotIds=[]" class="admin-query-control pr-8" aria-label="新建库位所属分区">
+                <option value="" disabled>请先选择分区</option>
+                <option v-for="z in configuredZones" :key="z" :value="z">{{ z }}</option>
+              </select>
+              <button :disabled="!activeZone" @click="openSlotDialog(null)" class="btn-primary text-sm flex items-center gap-1.5 h-8 px-3">
                 <span class="material-symbols-outlined text-sm">add</span>新增库位
               </button>
-              <button @click="openBatchGenDialog" class="btn-secondary text-sm flex items-center gap-1.5 h-8 px-3">
+              <button :disabled="!activeZone" @click="openBatchGenDialog" class="btn-secondary text-sm flex items-center gap-1.5 h-8 px-3">
                 <span class="material-symbols-outlined text-sm">auto_awesome</span>批量生成
               </button>
               <button v-if="selectedSlotIds.length > 0" @click="batchDisableSlots"
@@ -171,7 +109,7 @@
                   <span class="text-[10px] text-outline w-10 text-center flex-shrink-0">第{{ li + 1 }}层</span>
                   <div class="flex flex-wrap gap-1.5">
                     <div v-for="slot in layerArr" :key="slot.id"
-                      :class="['slot-item', selectedSlotIds.includes(slot.id) ? 'slot-selected' : '',
+                      :class="['slot-item group', selectedSlotIds.includes(slot.id) ? 'slot-selected' : '',
                         slot.status === 0 ? 'slot-disabled' : slot.occupied ? 'slot-occupied' : 'slot-free']"
                       @click="toggleSlotSelect(slot)">
                       <div class="flex items-start justify-between gap-0.5">
@@ -181,7 +119,7 @@
                             class="w-4 h-4 rounded flex items-center justify-center hover:bg-black/10">
                             <span class="material-symbols-outlined" style="font-size:10px">edit</span>
                           </button>
-                          <button @click.stop="deleteSingleSlot(slot)"
+                          <button @click.stop="deleteSingleSlot(slot)" :aria-label="'删除库位 ' + slot.fullSlotCode"
                             class="w-4 h-4 rounded flex items-center justify-center hover:bg-red-100">
                             <span class="material-symbols-outlined text-error" style="font-size:10px">close</span>
                           </button>
@@ -199,80 +137,30 @@
               </div>
             </div>
           </div>
-        </template>
-      </div>
-    </div>
-
+    </section>
     <!-- ===== 仓库新增/编辑弹框 ===== -->
-    <div v-if="whDialog" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" @click.self="whDialog = false">
-      <div class="bg-surface-container-lowest rounded-3xl p-7 w-full max-w-lg shadow-primary-md overflow-y-auto max-h-[90vh]">
-        <h3 class="font-bold text-on-surface text-lg mb-5">{{ whForm.id ? '编辑仓库' : '新增仓库' }}</h3>
-        <div class="space-y-3">
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">仓库代码 *</label>
-              <input v-model="whForm.code" class="input-field text-sm" placeholder="如 WH-A1"
-                :disabled="!!whForm.id" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">仓库名称 *</label>
-              <input v-model="whForm.name" class="input-field text-sm" placeholder="如 广州主仓" />
-            </div>
-          </div>
-          <div class="grid grid-cols-3 gap-3">
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">省份</label>
-              <input v-model="whForm.province" class="input-field text-sm" placeholder="广东省" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">城市</label>
-              <input v-model="whForm.city" class="input-field text-sm" placeholder="广州市" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">区县</label>
-              <input v-model="whForm.district" class="input-field text-sm" placeholder="天河区" />
-            </div>
-          </div>
-          <div class="space-y-1.5">
-            <label class="text-xs font-bold text-on-surface-variant">详细地址</label>
-            <input v-model="whForm.address" class="input-field text-sm" placeholder="街道、楼栋、门牌等" />
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">负责人姓名</label>
-              <input v-model="whForm.managerName" class="input-field text-sm" placeholder="张三" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">负责人电话</label>
-              <input v-model="whForm.managerPhone" class="input-field text-sm" placeholder="138xxxx" />
-            </div>
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">设计容量（库位数）</label>
-              <input v-model.number="whForm.capacity" type="number" min="0" class="input-field text-sm" placeholder="0" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-bold text-on-surface-variant">状态</label>
-              <select v-model.number="whForm.status" class="input-field text-sm">
-                <option :value="1">启用</option>
-                <option :value="0">停用</option>
-              </select>
-            </div>
-          </div>
-          <div class="space-y-1.5">
-            <label class="text-xs font-bold text-on-surface-variant">备注</label>
-            <textarea v-model="whForm.remark" rows="2" class="input-field text-sm resize-none" placeholder="可选"></textarea>
-          </div>
+    <el-drawer class="cfg-drawer" size="min(620px,96vw)" v-model="whDialog" :title="whForm.id ? '编辑仓库' : '新增仓库'" :close-on-click-modal="false">
+      <div class="cfg-form">
+        <label>仓库代码 *<input v-model.trim="whForm.code" :disabled="!!whForm.id" placeholder="如 WH-A1"/></label>
+        <label>仓库名称 *<input v-model.trim="whForm.name" placeholder="如 广州主仓"/></label>
+        <label>设计容量（库位数）<input type="number" v-model.number="whForm.capacity" min="0"/></label>
+        <label>状态<select v-model="whForm.status"><option :value="1">启用</option><option :value="0">停用</option></select></label>
+        <h3 class="wide">仓库收件信息</h3>
+        <label>负责人姓名<input v-model.trim="whForm.managerName"/></label>
+        <label>联系电话<input v-model.trim="whForm.managerPhone"/></label>
+        <div class="wide grid grid-cols-3 gap-2"><input v-model.trim="whForm.province" placeholder="省份"/><input v-model.trim="whForm.city" placeholder="城市"/><input v-model.trim="whForm.district" placeholder="区县"/></div>
+        <label class="wide">详细地址<input v-model.trim="whForm.address" placeholder="街道、楼栋、门牌等"/></label>
+        <div class="wide flex justify-between"><h3>国际发件信息</h3>
+          <button class="cfg-link" @click="Object.assign(whForm,{senderName:whForm.managerName,senderPhone:whForm.managerPhone,senderAddress:whForm.address})">复制仓库收件信息</button>
         </div>
-        <div class="flex gap-3 mt-5">
-          <button @click="handleSaveWh" :disabled="whSaving" class="btn-primary flex-1">
-            {{ whSaving ? '保存中...' : '保存' }}
-          </button>
-          <button @click="whDialog = false" class="btn-secondary px-6">取消</button>
-        </div>
+        <label>发件人<input v-model.trim="whForm.senderName" maxlength="100"/></label>
+        <label>联系电话<input v-model.trim="whForm.senderPhone" maxlength="30"/></label>
+        <label>发件地址（同省市）<input v-model.trim="whForm.senderAddress" maxlength="200"/></label>
+        <label>发件邮编<input v-model.trim="whForm.senderPostCode" maxlength="20"/></label>
+        <label class="wide">备注<input v-model.trim="whForm.remark"/></label>
       </div>
-    </div>
+      <template #footer><el-button @click="whDialog=false">取消</el-button><el-button type="primary" :loading="whSaving" @click="handleSaveWh">保存仓库</el-button></template>
+    </el-drawer>
 
     <!-- ===== 库位新增/编辑弹框 ===== -->
     <div v-if="slotDialog" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" @click.self="slotDialog = false">
@@ -306,7 +194,10 @@
           <div class="grid grid-cols-2 gap-3">
             <div class="space-y-1.5">
               <label class="text-xs font-bold text-on-surface-variant">区域</label>
-              <input v-model="slotForm.zoneCode" class="input-field text-sm" placeholder="A区" />
+              <select v-model="slotForm.zoneCode" class="input-field text-sm">
+                <option value="" disabled>未分区</option>
+                <option v-for="z in configuredZones" :key="z">{{ z }}</option>
+              </select>
             </div>
             <div class="space-y-1.5">
               <label class="text-xs font-bold text-on-surface-variant">状态</label>
@@ -341,7 +232,7 @@
           <div class="grid grid-cols-2 gap-3">
             <div class="space-y-1.5">
               <label class="text-xs font-bold text-on-surface-variant">区域</label>
-              <input v-model="batchGenForm.zoneCode" class="input-field text-sm" placeholder="如 A区" />
+              <select v-model="batchGenForm.zoneCode" class="input-field text-sm"><option v-for="z in configuredZones" :key="z">{{ z }}</option></select>
             </div>
             <div class="space-y-1.5">
               <label class="text-xs font-bold text-on-surface-variant">排号 *</label>
@@ -371,12 +262,24 @@
         </div>
       </div>
     </div>
-  </div>
+  </SettingsShell>
 </template>
 
 <script setup lang="ts">
+import SettingsShell from '../settings/SettingsShell.vue'
+import ConfigTable from '../settings/ConfigTable.vue'
+import {useWarehouseStationStore} from '@/store/warehouseStation'
+const station=useWarehouseStationStore()
+const query=ref(''),tab=ref('仓库信息')
+const filtered=computed(()=>warehouses.value.filter(w=>(w.name+w.code).toLowerCase().includes(query.value.toLowerCase())))
+const zones=computed(()=>configuredZones.value.map(code=>{const slots=allSlots.value.filter(s=>s.zoneCode===code);return {code,total:slots.length,occupied:slots.filter(s=>s.occupied).length}}))
+function choose(id:number){const w=warehouses.value.find(w=>w.id===id);if(w)selectWarehouse(w)}
+function refresh(){void loadWarehouses();void station.load(true)}
+
+import { confirmDeletion } from '@/utils/confirmDeletion'
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { dictApi } from '@/api/dict'
 import { warehouseApi } from '@/api/adminOps'
 
 // ===== 仓库 =====
@@ -395,9 +298,11 @@ const whSlotStats = ref<Record<string, { total: number; free: number; occupied: 
 async function loadWarehouses() {
   whLoading.value = true
   try {
-    const res = await warehouseApi.list({ keyword: whKeyword.value || undefined })
+    const res = await warehouseApi.list()
     warehouses.value = res.data || []
-    // 刷新统计（轻量异步）
+    const active=warehouses.value.find(w=>w.id===selectedWh.value?.id)||warehouses.value.find(w=>w.code===station.currentCode)||warehouses.value[0]
+    if(active)selectWarehouse(active)
+    else selectedWh.value=null
     loadAllSlotStats()
   } catch { warehouses.value = [] }
   finally { whLoading.value = false }
@@ -417,10 +322,10 @@ async function loadAllSlotStats() {
   }
 }
 
-let whTimer: any
-function debouncedLoadWh() { clearTimeout(whTimer); whTimer = setTimeout(loadWarehouses, 300) }
-
 function selectWarehouse(wh: Warehouse) {
+  activeZone.value = ''
+  configuredZones.value = []
+  allSlots.value = []
   selectedWh.value = wh
   selectedSlotIds.value = []
   loadSlots()
@@ -448,6 +353,7 @@ async function handleSaveWh() {
     ElMessage.success(whForm.value.id ? '仓库已更新' : '仓库已添加')
     whDialog.value = false
     await loadWarehouses()
+    await station.load(true)
     // 如果是新增，自动选中
     if (!whForm.value.id) {
       const newWh = warehouses.value.find(w => w.code === whForm.value.code)
@@ -460,13 +366,14 @@ async function handleSaveWh() {
 
 async function deleteWarehouse(wh: Warehouse) {
   try {
-    await ElMessageBox.confirm(`确认删除仓库「${wh.name}」？删除前请确保该仓库下无库位。`, '删除仓库', { type: 'warning' })
+    await confirmDeletion(`仓库「${wh.name}」`, '请确认该仓库下的库位已清理。')
     await warehouseApi.delete(wh.id)
     ElMessage.success('已删除')
     if (selectedWh.value?.id === wh.id) { selectedWh.value = null; allSlots.value = [] }
     await loadWarehouses()
+    await station.load(true)
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.response?.data?.message || '删除失败')
+    if (e !== 'cancel' && e !== 'close' && !e?.response) ElMessage.error('删除失败')
   }
 }
 
@@ -484,7 +391,8 @@ const selectedSlotIds = ref<number[]>([])
 const groupedSlots = computed(() => {
   const result: Record<string, Slot[][]> = {}
   for (const slot of allSlots.value) {
-    const row = slot.rowNo || '未分配'
+    if(activeZone.value && activeZone.value!==slot.zoneCode)continue
+    const row = (slot.zoneCode || '未分区') + ' · ' + (slot.rowNo || '未分配')
     if (!result[row]) result[row] = []
     const layerIdx = (slot.layerNo || 1) - 1
     while (result[row].length <= layerIdx) result[row].push([])
@@ -496,14 +404,40 @@ const groupedSlots = computed(() => {
   return result
 })
 
+const configuredZones = ref<string[]>([])
+const activeZone = ref('')
+async function addZone() {
+  const wh = selectedWh.value
+  if (!wh) return
+  const result = await ElMessageBox.prompt('分区名称，例如 A 或 B 区', '新建分区', {
+    inputValidator: value => !!value?.trim() && value.trim().length <= 32 || '请填写 1 至 32 个字符',
+    confirmButtonText: '创建', cancelButtonText: '取消',
+  }).catch(() => null)
+  if (!result || selectedWh.value?.id !== wh.id) return
+  const name = result.value.trim()
+  if (configuredZones.value.some(z => z.toLowerCase() === name.toLowerCase())) return ElMessage.warning('该分区已存在')
+  try {
+    await dictApi.create({ dictType: 'WH_ZONE_' + wh.id, dictCode: name, dictName: name })
+    if (selectedWh.value?.id !== wh.id) return
+    activeZone.value = name
+    await loadSlots()
+  } catch { /* API displays the error */ }
+}
+
+let slotVersion = 0
 async function loadSlots() {
   if (!selectedWh.value) return
+  const version = ++slotVersion
   slotLoading.value = true
   try {
-    const res = await warehouseApi.slots(selectedWh.value.code)
+    const code = selectedWh.value.code
+    const [res, zones] = await Promise.all([warehouseApi.slots(code), warehouseApi.zones(code)])
+    if (version !== slotVersion || code !== selectedWh.value?.code) return
     allSlots.value = res.data || []
-  } catch { allSlots.value = [] }
-  finally { slotLoading.value = false }
+    configuredZones.value = zones.data || []
+    if (!configuredZones.value.includes(activeZone.value)) activeZone.value = configuredZones.value[0] || ''
+  } catch { if (version === slotVersion) { allSlots.value = []; configuredZones.value = []; activeZone.value = '' } }
+  finally { if (version === slotVersion) slotLoading.value = false }
 }
 
 function toggleSlotSelect(slot: Slot) {
@@ -538,7 +472,7 @@ function openSlotDialog(slot: Slot | null) {
   if (slot) {
     slotForm.value = { id: slot.id, rowNo: slot.rowNo, layerNo: slot.layerNo, slotNo: slot.slotNo, zoneCode: slot.zoneCode || '', status: slot.status ?? 1, remark: '' }
   } else {
-    slotForm.value = { status: 1 }
+    slotForm.value = { status: 1, zoneCode: activeZone.value }
   }
   slotDialog.value = true
 }
@@ -564,13 +498,13 @@ async function handleSaveSlot() {
 async function deleteSingleSlot(slot: Slot) {
   if (slot.occupied) { ElMessage.warning('该库位有货物，无法删除'); return }
   try {
-    await ElMessageBox.confirm(`确认删除库位 ${slot.fullSlotCode}？`, '删除库位', { type: 'warning' })
+    await confirmDeletion(`库位「${slot.fullSlotCode}」`)
     await warehouseApi.deleteSlot(slot.id)
     ElMessage.success('已删除')
     await loadSlots()
     whSlotStats.value = {}; loadAllSlotStats()
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e?.response?.data?.message || '删除失败')
+    if (e !== 'cancel' && e !== 'close' && !e?.response) ElMessage.error('删除失败')
   }
 }
 
@@ -587,11 +521,12 @@ async function batchDisableSlots() {
 
 async function batchDeleteSlots() {
   if (!selectedSlotIds.value.length) return
-  const hasOccupied = allSlots.value.some(s => selectedSlotIds.value.includes(s.id) && s.occupied)
+  const ids = [...selectedSlotIds.value]
+  const hasOccupied = allSlots.value.some(s => ids.includes(s.id) && s.occupied)
   if (hasOccupied) { ElMessage.warning('已选中有占用库位，请先移除占用库位后再批量删除'); return }
   try {
-    await ElMessageBox.confirm(`确认批量删除选中的 ${selectedSlotIds.value.length} 个库位？只有空闲库位会被删除。`, '批量删除', { type: 'error' })
-    const res = await warehouseApi.batchSlots({ ids: selectedSlotIds.value, delete: true })
+    await confirmDeletion(`选中的 ${ids.length} 个库位`, '只有空闲库位可以删除。')
+    const res = await warehouseApi.batchSlots({ ids, delete: true })
     ElMessage.success(`已删除 ${res.data} 个库位`)
     selectedSlotIds.value = []
     await loadSlots()
@@ -604,7 +539,7 @@ const batchGenDialog = ref(false)
 const batchGenSaving = ref(false)
 const batchGenForm = ref({ zoneCode: '', rowNo: '', layers: 5, slotsPerLayer: 10 })
 
-function openBatchGenDialog() { batchGenForm.value = { zoneCode: '', rowNo: '', layers: 5, slotsPerLayer: 10 }; batchGenDialog.value = true }
+function openBatchGenDialog() { batchGenForm.value = { zoneCode: activeZone.value, rowNo: '', layers: 5, slotsPerLayer: 10 }; batchGenDialog.value = true }
 
 async function handleBatchGen() {
   if (!selectedWh.value || !batchGenForm.value.rowNo || !batchGenForm.value.layers || !batchGenForm.value.slotsPerLayer) {

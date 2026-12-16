@@ -1,38 +1,26 @@
 <template>
-  <div class="w-full p-4 md:p-6 space-y-4">
-    <section class="rounded-2xl p-6 text-white bg-gradient-to-r from-primary to-tertiary">
-      <p class="text-sm opacity-90">高效快捷</p>
-      <h2 class="text-2xl font-black mt-1">服务到家</h2>
-      <p class="text-sm mt-2 opacity-90">让您放心的集运</p>
-    </section>
-
-    <section class="bg-surface-container-lowest rounded-2xl p-4 shadow-card">
-      <p class="text-sm font-bold mb-3">主功能</p>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <button class="p-4 rounded-xl bg-surface-container text-left hover:bg-surface-container-high" @click="router.push('/user/forecast')">
-          <p class="font-bold">包裹预报</p>
-          <p class="text-xs text-outline mt-1">即将到达国内仓库的包裹</p>
-        </button>
-        <button class="p-4 rounded-xl bg-surface-container text-left hover:bg-surface-container-high" @click="router.push('/user/parcels?status=20')">
-          <p class="font-bold">申请打包</p>
-          <p class="text-xs text-outline mt-1">选择已入库包裹发起集运申请</p>
-        </button>
-      </div>
-    </section>
-
-    <section class="bg-surface-container-lowest rounded-2xl p-4 shadow-card">
-      <p class="text-sm font-bold mb-3">状态快捷入口</p>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <button class="p-3 rounded-xl bg-surface-container hover:bg-surface-container-high text-sm font-bold" @click="router.push('/user/freight')">预估运费</button>
-        <button class="p-3 rounded-xl bg-surface-container hover:bg-surface-container-high text-sm font-bold" @click="router.push('/user/parcels?status=10')">待入库</button>
-        <button class="p-3 rounded-xl bg-surface-container hover:bg-surface-container-high text-sm font-bold" @click="router.push('/user/orders?status=40')">待付款</button>
-        <button class="p-3 rounded-xl bg-surface-container hover:bg-surface-container-high text-sm font-bold" @click="router.push('/user/orders?status=80')">已完成</button>
-      </div>
-    </section>
+  <div class="mx-auto max-w-5xl space-y-4 p-4 md:p-6">
+    <header>
+      <h2 class="text-2xl font-bold">我的集运</h2>
+      <p class="mt-1 text-sm text-on-surface-variant">包裹寄到仓库后，选中要一起发出的包裹并确认收件地址。</p>
+    </header>
+    <div class="grid gap-3 sm:grid-cols-2">
+      <RouterLink v-for="item in entries" :key="item.to" :to="item.to"
+        class="rounded-xl bg-surface-container-lowest p-4 shadow-card hover:bg-surface-container-low">
+        <h3 class="font-semibold text-primary">{{ item.label }}</h3>
+        <p class="mt-1 text-sm text-on-surface-variant">{{ item.description }}</p>
+      </RouterLink>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
-const router = useRouter()
+const entries = [
+  { to: '/user/forecast', label: '包裹预报', description: '填写寄往仓库的国内快递单号。' },
+  { to: '/user/parcels?status=20', label: '申请集运', description: '查看入库重量和照片，选择要合运的包裹。' },
+  { to: '/user/orders', label: '我的集运订单', description: '查看合包、报价、收款和发货进度。' },
+  { to: '/user/tracking', label: '物流查询', description: '查询已发货订单的国际运单和物流轨迹。' },
+  { to: '/user/address', label: '地址簿', description: '管理常用收件地址。' },
+  { to: '/user/abnormal', label: '异常件', description: '查看仓库发来的包裹问题。' },
+]
 </script>

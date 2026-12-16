@@ -74,7 +74,7 @@ public class FinanceController {
 
     @Operation(summary = "全平台收款流水")
     @GetMapping("/admin/finance/ledger")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_FINANCE')")
     public Result<IPage<FinanceLedger>> allLedger(
             @RequestParam(defaultValue = "1") Integer current,
             @RequestParam(defaultValue = "20") Integer size) {
@@ -83,14 +83,14 @@ public class FinanceController {
 
     @Operation(summary = "全平台总收入")
     @GetMapping("/admin/finance/total-revenue")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_FINANCE')")
     public Result<BigDecimal> totalRevenue() {
         return Result.success(financeService.totalRevenue());
     }
 
     @Operation(summary = "提现申请列表（管理员）")
     @GetMapping("/admin/finance/withdraw/list")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_FINANCE')")
     public Result<IPage<WithdrawApply>> allWithdrawList(
             @RequestParam(defaultValue = "1") Integer current,
             @RequestParam(defaultValue = "20") Integer size,
@@ -100,7 +100,7 @@ public class FinanceController {
 
     @Operation(summary = "审批提现申请")
     @PostMapping("/admin/finance/withdraw/review")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_FINANCE')")
     public Result<Void> reviewWithdraw(@Valid @RequestBody ReviewWithdrawDTO dto) {
         Long adminId = SecurityUtil.getCurrentUserId();
         financeService.reviewWithdraw(adminId, dto);

@@ -10,22 +10,17 @@
       </button>
     </header>
 
-    <!-- 搜索栏 -->
-    <div class="bg-surface-container-lowest rounded-2xl p-4 mb-4 shadow-card">
-      <div class="flex flex-wrap gap-3">
-        <div class="relative flex-1 min-w-52">
-          <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-lg">search</span>
-          <input v-model="keyword" @input="debouncedLoad" type="text" placeholder="搜索快递单号、系统单号、客户名称..."
-            class="input-field pl-10 h-10 text-sm" />
-        </div>
-        <input v-model="customerKeyword" @input="debouncedLoad" type="text" placeholder="客户名称/代码"
-          class="input-field h-10 text-sm w-44" />
-        <button @click="loadList" class="btn-secondary h-10 px-4 flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-base">search</span>搜索
-        </button>
-        <button @click="resetQuery" class="btn-secondary h-10 px-4">重置</button>
-      </div>
-    </div>
+    <form class="admin-query mb-3" @submit.prevent="loadList">
+      <label class="admin-query-icon-field admin-query-main admin-query-wide">
+        <span class="material-symbols-outlined" aria-hidden="true">barcode_reader</span>
+        <input v-model="keyword" @input="debouncedLoad" class="admin-query-control" aria-label="查询包裹"
+          placeholder="快递单号、系统单号或客户名称" />
+      </label>
+      <input v-model="customerKeyword" @input="debouncedLoad" class="admin-query-control admin-query-customer"
+        aria-label="查询客户" placeholder="查询客户姓名或代码" />
+      <button type="submit" class="admin-query-button admin-query-primary">查询</button>
+      <button type="button" class="admin-query-button" @click="resetQuery">重置</button>
+    </form>
 
     <!-- 表格 -->
     <div class="bg-surface-container-lowest rounded-2xl shadow-card overflow-x-auto">
@@ -54,7 +49,7 @@
               <p class="text-outline text-sm">暂无待签收包裹</p>
             </td>
           </tr>
-          <tr v-for="item in list" :key="item.id">
+          <tr v-for="item in list" data-detail @click="inspectRow($event, item)" :class="{ 'is-selected': inspected?.id === item.id }" :key="item.id">
             <td><input type="checkbox" v-model="selectedIds" :value="item.id" class="rounded" /></td>
             <td>
               <div class="space-y-0.5">
@@ -78,7 +73,7 @@
                   class="p-1.5 rounded-lg text-outline hover:text-primary hover:bg-primary/8 transition-colors" title="修改">
                   <span class="material-symbols-outlined text-sm">edit</span>
                 </button>
-                <button @click="doDelete(item)"
+                <button @click="doDelete(item)" :aria-label="'删除包裹 ' + item.trackingNo"
                   class="p-1.5 rounded-lg text-outline hover:text-error hover:bg-error-container/20 transition-colors" title="删除">
                   <span class="material-symbols-outlined text-sm">delete</span>
                 </button>
@@ -165,9 +160,16 @@
       </div>
     </div>
   </div>
+  <BusinessRecord v-model="inspected" type="parcel" :rows="list" />
 </template>
 
 <script setup lang="ts">
+const inspected = ref<any>(null)
+function inspectRow(event: MouseEvent, row: any) {
+  if (!(event.target as Element).closest('input,button,a,label,select,textarea')) inspected.value = row
+}
+import BusinessRecord from '@/components/admin/BusinessRecord.vue' 
+import { confirmDeletion } from '@/utils/confirmDeletion'
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminOpsApi } from '@/api/adminOps'
@@ -229,8 +231,8 @@ async function searchUsers() {
   if (!userSearchKw.value) { userOptions.value = []; return }
   userTimer = setTimeout(async () => {
     try {
-      const res = await userManageApi.listUsers({ keyword: userSearchKw.value, size: 8 })
-      userOptions.value = res.data?.records || []
+      const res = await userManageApi.searchCustomers(userSearchKw.value, 8)
+      userOptions.value = res.data || []
     } catch { userOptions.value = [] }
   }, 300)
 }
@@ -292,8 +294,8 @@ async function doSign(item: any) {
 
 async function doDelete(item: any) {
   try {
-    await ElMessageBox.confirm(`确认删除包裹 ${item.trackingNo}？`, '确认删除', { type: 'error' })
-    // 暂通过转移到取消状态模拟删除，后续可接真实删除接口
+    await confirmDeletion(`待签收包裹「${item.trackingNo}」`)
+    await adminOpsApi.batchDeletePackages({ ids: [item.id], reason: '待签收列表删除', force: false })
     ElMessage.success('已删除')
     await loadList()
   } catch {}

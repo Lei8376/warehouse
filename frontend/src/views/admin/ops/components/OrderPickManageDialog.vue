@@ -73,6 +73,7 @@
 </template>
 
 <script setup lang="ts">
+import { confirmDeletion } from '@/utils/confirmDeletion'
 import { ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminOpsApi } from '@/api/adminOps'
@@ -119,7 +120,12 @@ async function removeSelected() {
     ElMessage.warning('请先选择行')
     return
   }
-  await adminOpsApi.orderPickRemove(props.orderId, { itemIds: selectedRows.value.map(x => x.itemId) })
+  const orderId = props.orderId
+  const itemIds = selectedRows.value.map(x => x.itemId)
+  try {
+    await confirmDeletion(`订单中的 ${itemIds.length} 个包裹`, '操作只会移除包裹与订单的关联。', '移除')
+  } catch { return }
+  await adminOpsApi.orderPickRemove(orderId, { itemIds })
   ElMessage.success('删除成功')
   await loadDetail()
   emit('done')
@@ -272,8 +278,11 @@ async function saveEdit() {
 
 async function deleteOrder() {
   if (!props.orderId) return
-  await ElMessageBox.confirm('确认删除整个订单？将回退该订单下包裹状态。', '删除订单', { type: 'warning' })
-  await adminOpsApi.orderPickDeleteOrder(props.orderId)
+  const orderId = props.orderId
+  try {
+    await confirmDeletion(`整个订单「${detail.value?.orderNo || orderId}」`, '系统将回退该订单下包裹的状态。')
+  } catch { return }
+  await adminOpsApi.orderPickDeleteOrder(orderId)
   ElMessage.success('订单已删除并回退包裹状态')
   emit('done')
   emit('update:visible', false)

@@ -1,8 +1,10 @@
 package com.warehouse.module.user.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import lombok.ToString;
 
 import java.time.LocalDateTime;
 
@@ -22,15 +24,29 @@ public class SysUser {
     private String customerCode;
 
     @Schema(description = "密码（加密存储）")
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    @JsonIgnore
+    @ToString.Exclude
     private String password;
 
     @Schema(description = "真实姓名")
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String realName;
 
     @Schema(description = "手机号")
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String phone;
 
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private LocalDateTime phoneVerifiedAt;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Integer credentialVersion;
+
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Integer modulePermissions;
+
     @Schema(description = "邮箱")
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String email;
 
     @Schema(description = "角色：USER=普通用户, AGENT=货代, ADMIN=管理员")

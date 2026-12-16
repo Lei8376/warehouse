@@ -51,7 +51,6 @@
     <el-dialog v-model="forecastDialog" title="包裹预报" width="520px">
       <div class="space-y-3">
         <el-input v-model="trackingNo" placeholder="请输入快递单号" />
-        <el-input v-model="goodsName" placeholder="货物类别（选填，如服装、电子产品）" />
       </div>
       <template #footer>
         <el-button @click="forecastDialog = false">取消</el-button>
@@ -64,10 +63,11 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import request from '@/api/request'
-import { orderApi } from '@/api/order'
+import { useRouter } from 'vue-router'
 import { parcelApi } from '@/api/parcel'
 import { ElMessage } from 'element-plus'
 
+const router = useRouter()
 const loading = ref(false)
 const submitting = ref(false)
 const tableData = ref<any[]>([])
@@ -78,7 +78,6 @@ const filterStatus = ref<number | undefined>()
 const selectedInStockIds = ref<number[]>([])
 const forecastDialog = ref(false)
 const trackingNo = ref('')
-const goodsName = ref('')
 
 function statusText(status?: number) {
   const map: Record<number, string> = { 5: '待签收', 10: '待入库', 20: '已入库', 25: '待拣货', 30: '待打包', 40: '已打包', 50: '已发货' }
@@ -114,10 +113,9 @@ async function submitPackRequest() {
     ElMessage.warning('请先勾选已入库包裹')
     return
   }
-  await orderApi.create({ parcelIds: selectedInStockIds.value })
-  ElMessage.success('已提交打包申请，订单进入待拣货')
-  selectedInStockIds.value = []
-  await loadData()
+  const selected = tableData.value.filter(parcel => selectedInStockIds.value.includes(parcel.id))
+  sessionStorage.setItem('user_pack_apply_parcels', JSON.stringify(selected))
+  await router.push('/user/pack/apply')
 }
 async function submitForecast() {
   if (!trackingNo.value.trim()) {
@@ -128,12 +126,10 @@ async function submitForecast() {
   try {
     await parcelApi.forecast({
       trackingNo: trackingNo.value.trim(),
-      goodsName: goodsName.value.trim() || undefined,
     })
-    ElMessage.success('预报成功，包裹已进入待入库')
+    ElMessage.success('预报成功，包裹已进入待签收')
     forecastDialog.value = false
     trackingNo.value = ''
-    goodsName.value = ''
     await loadData()
   } finally {
     submitting.value = false

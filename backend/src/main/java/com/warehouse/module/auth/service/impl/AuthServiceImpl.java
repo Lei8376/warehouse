@@ -14,10 +14,14 @@ import com.warehouse.module.auth.vo.LoginVO;
 import com.warehouse.module.user.entity.SysUser;
 import com.warehouse.module.user.mapper.SysUserMapper;
 import com.warehouse.security.JwtUtil;
+import com.warehouse.security.CompanyModule;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,7 +34,6 @@ import java.util.concurrent.TimeUnit;
 public class AuthServiceImpl implements AuthService {
 
     private static final String TOKEN_BLACKLIST_PREFIX = "token:blacklist:";
-    private static final long BLACKLIST_TTL = 86400L;
 
     private final SysUserMapper sysUserMapper;
     private final AgentMapper agentMapper;
@@ -42,11 +45,8 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public LoginVO login(LoginRequest request, String clientIp) {
         SysUser user = sysUserMapper.findByUsername(request.getUsername());
-        if (user == null) {
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
-        }
-        if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
-            throw new BusinessException(ErrorCode.PASSWORD_ERROR);
+        if (user == null || !passwordEncoder.matches(request.getPassword(), user.getPassword())) {
+            throw new BusinessException(ErrorCode.PASSWORD_ERROR.getCode(), "用户名或密码错误");
         }
         if (user.getStatus() != 1) {
             throw new BusinessException(ErrorCode.USER_DISABLED);
@@ -54,58 +54,67 @@ public class AuthServiceImpl implements AuthService {
 
         sysUserMapper.updateLoginInfo(user.getId(), LocalDateTime.now(), clientIp);
 
-        String accessToken = jwtUtil.generateToken(user.getId(), user.getUsername(), user.getRole());
-        String refreshToken = jwtUtil.generateRefreshToken(user.getId(), user.getUsername(), user.getRole());
-
+        String accessToken = jwtUtil.generateToken(user.getId(), user.getUsername(), user.getRole(), user.getCredentialVersion());
         return LoginVO.builder()
                 .accessToken(accessToken)
-                .refreshToken(refreshToken)
                 .tokenType("Bearer")
-                .expiresIn(86400L)
+                .expiresIn(jwtUtil.accessLifetimeSeconds(user.getRole()))
                 .userId(user.getId())
                 .username(user.getUsername())
                 .realName(user.getRealName())
                 .role(user.getRole())
+                .modules(CompanyModule.assignedTo(user))
                 .build();
     }
 
     @Override
     public void logout(String token) {
-        if (token != null && token.startsWith("Bearer ")) {
-            token = token.substring(7);
+        if (token == null || token.isBlank()) return;
+        Claims claims;
+        try {
+            claims = jwtUtil.parseToken(token);
+        } catch (JwtException | IllegalArgumentException e) {
+            return;
         }
-        addTokenToBlacklist(token);
-        log.info("用户已退出登录，Token已加入黑名单");
+        long remaining = Math.max(1, (claims.getExpiration().getTime() - System.currentTimeMillis() + 999) / 1000);
+        redisTemplate.opsForValue().set(TOKEN_BLACKLIST_PREFIX + token, "1", remaining, TimeUnit.SECONDS);
     }
 
     @Override
     public LoginVO refreshToken(String refreshToken) {
-        if (!jwtUtil.validateToken(refreshToken)) {
+        Claims claims;
+        Long userId;
+        try {
+            claims = jwtUtil.parseToken(refreshToken);
+            userId = Long.valueOf(claims.getSubject());
+        } catch (JwtException | IllegalArgumentException e) {
             throw new BusinessException(ErrorCode.TOKEN_EXPIRED);
         }
-        Long userId = jwtUtil.getUserIdFromToken(refreshToken);
-        String username = jwtUtil.getUsernameFromToken(refreshToken);
-        String role = jwtUtil.getRoleFromToken(refreshToken);
-
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStatus() != 1) {
-            throw new BusinessException(ErrorCode.USER_DISABLED);
+        if (!Boolean.TRUE.equals(claims.get("refresh", Boolean.class))) {
+            throw new BusinessException(ErrorCode.TOKEN_INVALID);
         }
-
-        String newAccessToken = jwtUtil.generateToken(userId, username, role);
-        String newRefreshToken = jwtUtil.generateRefreshToken(userId, username, role);
-
-        // 旧 RefreshToken 加入黑名单
-        addTokenToBlacklist(refreshToken);
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null || !Integer.valueOf(1).equals(user.getStatus())
+                || !Integer.valueOf(JwtUtil.credentialVersion(claims)).equals(user.getCredentialVersion())) {
+            throw new BusinessException(ErrorCode.TOKEN_INVALID);
+        }
+        long remaining = Math.max(1, (claims.getExpiration().getTime() - System.currentTimeMillis() + 999) / 1000);
+        Boolean consumed = redisTemplate.opsForValue().setIfAbsent(TOKEN_BLACKLIST_PREFIX + refreshToken,
+                "1", remaining, TimeUnit.SECONDS);
+        if (!Boolean.TRUE.equals(consumed)) throw new BusinessException(ErrorCode.TOKEN_INVALID);
+        String newAccessToken = jwtUtil.generateToken(userId, user.getUsername(), user.getRole(), user.getCredentialVersion());
+        String newRefreshToken = jwtUtil.generateRefreshToken(userId, user.getUsername(), user.getRole(), user.getCredentialVersion());
 
         return LoginVO.builder()
                 .accessToken(newAccessToken)
                 .refreshToken(newRefreshToken)
                 .tokenType("Bearer")
-                .expiresIn(86400L)
+                .expiresIn(jwtUtil.accessLifetimeSeconds(user.getRole()))
                 .userId(userId)
-                .username(username)
-                .role(role)
+                .username(user.getUsername())
+                .realName(user.getRealName())
+                .role(user.getRole())
+                .modules(CompanyModule.assignedTo(user))
                 .build();
     }
 
@@ -121,11 +130,15 @@ public class AuthServiceImpl implements AuthService {
         SysUser user = new SysUser();
         user.setUsername(request.getUsername());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
-        user.setRealName(request.getRealName());
-        user.setPhone(request.getPhone());
+        user.setRealName(request.getRealName() == null || request.getRealName().isBlank() ? null : request.getRealName().strip());
+        user.setPhone(request.getPhone() == null || request.getPhone().isBlank() ? null : request.getPhone());
         user.setRole("USER");
         user.setStatus(1);
-        sysUserMapper.insert(user);
+        try {
+            sysUserMapper.insert(user);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.USERNAME_EXISTS);
+        }
         user.setCustomerCode(generateCustomerCode(user.getId()));
         sysUserMapper.updateById(user);
 
@@ -133,7 +146,7 @@ public class AuthServiceImpl implements AuthService {
         if (request.getAgentCode() != null && !request.getAgentCode().isBlank()) {
             Agent agent = agentMapper.selectOne(
                     new LambdaQueryWrapper<Agent>()
-                            .eq(Agent::getInviteCode, request.getAgentCode())
+                            .eq(Agent::getInviteCode, request.getAgentCode().strip())
                             .eq(Agent::getStatus, 1)
             );
             if (agent == null) {
@@ -148,16 +161,5 @@ public class AuthServiceImpl implements AuthService {
 
     private String generateCustomerCode(Long userId) {
         return "CUST" + String.format("%06d", userId);
-    }
-
-    private void addTokenToBlacklist(String token) {
-        if (token == null || token.isBlank()) {
-            return;
-        }
-        try {
-            redisTemplate.opsForValue().set(TOKEN_BLACKLIST_PREFIX + token, "1", BLACKLIST_TTL, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            log.warn("Redis unavailable, skip token blacklist write: {}", e.getMessage());
-        }
     }
 }

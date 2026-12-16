@@ -1,4 +1,5 @@
 import request from './request'
+import type { CompanyModule } from '@/companyAccess'
 
 export interface LoginParams {
   username: string
@@ -14,14 +15,11 @@ export interface RegisterParams {
 }
 
 export interface LoginResult {
-  accessToken: string
-  refreshToken: string
-  tokenType: string
-  expiresIn: number
   userId: number
   username: string
-  realName: string
+  realName?: string
   role: string
+  modules: CompanyModule[]
 }
 
 export const authApi = {
@@ -33,9 +31,4 @@ export const authApi = {
 
   logout: () =>
     request.post('/auth/logout'),
-
-  refreshToken: (refreshToken: string) =>
-    request.post<any, { data: LoginResult }>('/auth/refresh', null, {
-      headers: { 'Refresh-Token': refreshToken },
-    }),
 }

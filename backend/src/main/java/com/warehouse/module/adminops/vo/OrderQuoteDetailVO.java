@@ -2,6 +2,7 @@ package com.warehouse.module.adminops.vo;
 
 import com.warehouse.module.order.entity.PackOrderBox;
 import com.warehouse.module.order.entity.PackOrderFee;
+import com.warehouse.integration.huomc.HuoMcShipmentDetails;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -17,6 +18,19 @@ public class OrderQuoteDetailVO {
     private String receiverPostCode;
     private String receiverPassport;
     private String receiverAddress;
+    private String receiverCountry;
+    private String receiverProvince;
+    private String receiverCity;
+    private String receiverDistrict;
+    private boolean customerAddressConfirmed;
+    private boolean customerDeclarationConfirmed;
+    private Long channelId;
+    private Long linkedRouteId;
+    private String warehouseCode;
+    private HuoMcShipmentDetails shipmentDetails;
+    private List<QuoteChannel> channels;
+
+    public record QuoteChannel(Long id, String name, String providerType) {}
     private String billingMethod;
     private BigDecimal packageTotalAmount;
     private BigDecimal routeFeeTotal;
@@ -40,6 +54,7 @@ public class OrderQuoteDetailVO {
     public static class QuotePackageItemVO {
         private Long parcelId;
         private String trackingNo;
+        private String packedBoxNo;
         private String shelfNo;
         private LocalDateTime inboundTime;
         private Integer inboundDays;

@@ -26,6 +26,8 @@ public class UserVO {
 
     @Schema(description = "角色")
     private String role;
+    private java.util.List<com.warehouse.security.CompanyModule> modules;
+    private boolean manageable;
 
     @Schema(description = "状态：1=正常, 0=禁用")
     private Integer status;

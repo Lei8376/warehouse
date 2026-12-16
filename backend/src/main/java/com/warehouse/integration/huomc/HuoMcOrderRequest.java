@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -143,10 +144,10 @@ public class HuoMcOrderRequest {
         private Double height;             // 高（cm）
         private Double weight;             // 重量（kg）
         private Double grossWeight;        // 毛重（kg）
-        private Integer quantity;          // 数量
-        private Double unitPrice;          // 申报单价
-        private Double declaredUnitPrice;  // 申报单价（海关）
-        private Double toTalPrice;         // 总价
+        private BigDecimal quantity;          // 数量
+        private BigDecimal unitPrice;          // 申报单价
+        private BigDecimal declaredUnitPrice;  // 申报单价（海关）
+        private BigDecimal toTalPrice;         // 总价
         private String unitCode;           // 单位代码（如 PCE=件）
         private String cnName;             // 中文品名
         private String enName;             // 英文品名

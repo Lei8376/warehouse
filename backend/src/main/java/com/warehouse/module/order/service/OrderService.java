@@ -5,23 +5,24 @@ import com.warehouse.module.order.dto.CreateOrderDTO;
 import com.warehouse.module.order.vo.OrderVO;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 public interface OrderService {
 
     OrderVO createOrder(Long userId, CreateOrderDTO dto);
 
+    record ShippingOption(Long id, String name, String transitDays, String description,
+                          String restrictedFlags, String requiredFields, String warehouseCodes) {}
+
+    List<ShippingOption> shippingOptions(String country, boolean admin);
+
+    OrderVO createAdminOrder(Long userId, String warehouseCode, CreateOrderDTO dto);
+
     BigDecimal estimateFreight(Long userId, Long channelId, Long parcelId);
 
     OrderVO getOrderDetail(Long orderId, Long userId);
 
-    IPage<OrderVO> myOrderList(Long userId, Integer current, Integer size, Integer status);
+    IPage<OrderVO> myOrderList(Long userId, Integer current, Integer size, Integer status, String stage);
 
-    /**
-     * 模拟支付（预留微信支付框架，当前直接标记为已支付）
-     * TODO: 接入微信支付后，此处替换为 JSAPI prepay_id 下单 → 异步回调确认支付
-     * 防重校验：payment_record.out_trade_no UNIQUE 约束保障幂等
-     */
-    void mockPay(Long orderId, Long userId);
 
-    void cancelOrder(Long orderId, Long userId);
 }

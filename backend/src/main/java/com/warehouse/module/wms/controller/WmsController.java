@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/admin/wms")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('MODULE_SHIPPING')")
 public class WmsController {
 
     private final WmsService wmsService;
@@ -41,13 +41,22 @@ public class WmsController {
         return Result.success(wmsService.weighAndSnapshot(request, operatorId));
     }
 
-    @Operation(summary = "分配国际干线单号", description = "完成发货出库，更新包裹和订单状态为已发货")
+    @Operation(summary = "分配国际干线单号", description = "取得运单和面单，等待扫描原入库快递单号确认发货")
     @PostMapping("/assign-shipment")
     public Result<Void> assignShipment(@Valid @RequestBody AssignShipmentRequest request) {
         Long operatorId = SecurityUtil.getCurrentUserId();
         wmsService.assignShipment(request, operatorId);
         return Result.success();
     }
+
+    @PostMapping("/scan-shipment")
+    public Result<WmsService.ShipScanResult> scanShipment(@Valid @RequestBody ShipmentScanRequest request) {
+        return Result.success(wmsService.scanShipment(request.trackingNo(), SecurityUtil.getCurrentUserId()));
+    }
+
+    public record ShipmentScanRequest(
+            @jakarta.validation.constraints.NotBlank(message = "请输入原入库快递单号")
+            @jakarta.validation.constraints.Size(max = 64, message = "快递单号最多 64 个字符") String trackingNo) {}
 
     @Operation(summary = "包裹列表查询", description = "管理员查看全部包裹，支持按状态和关键词筛选")
     @GetMapping("/parcels")

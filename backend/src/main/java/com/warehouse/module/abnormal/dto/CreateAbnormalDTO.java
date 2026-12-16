@@ -3,6 +3,7 @@ package com.warehouse.module.abnormal.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 @Data
@@ -20,6 +21,10 @@ public class CreateAbnormalDTO {
     @Schema(description = "问题类型，见字典 ABNORMAL_TYPE：WEIGHT_MISMATCH/PROHIBITED/DAMAGED等")
     private String abnormalType;
 
+    private boolean requireInStock;
+
+    @NotBlank(message = "请填写问题描述")
+    @Size(max = 500, message = "问题描述不能超过 500 字")
     @Schema(description = "问题详细描述")
     private String description;
 }

@@ -1,17 +1,20 @@
 server:
+  address: ${WAREHOUSE_BIND_ADDRESS:127.0.0.1}
   port: 8080
   servlet:
     context-path: /api
 
 spring:
+  config:
+    import: "optional:file:${user.home}/.config/warehouse/local-secrets.properties"
   application:
     name: warehouse-backend
 
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/warehouse_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-    username: root
-    password: 092802
+    url: jdbc:mysql://localhost:3306/warehouse_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false
+    username: ${WAREHOUSE_DB_USERNAME:root}
+    password: ${WAREHOUSE_DB_PASSWORD:}
 
   data:
     redis:
@@ -38,7 +41,7 @@ mybatis-plus:
   type-aliases-package: com.warehouse.module.*.entity
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
     db-config:
       id-type: auto
@@ -48,8 +51,9 @@ mybatis-plus:
 
 # JWT 配置
 jwt:
-  secret: warehouse-s2b2c-platform-jwt-secret-key-must-be-at-least-256-bits-long
+  secret: ${JWT_SECRET:}
   expiration: 86400000        # 24小时（毫秒）
+  staff-expiration: 14400000  # 管理员及公司员工，4小时（毫秒）
   refresh-expiration: 604800000  # 7天（毫秒）
 
 # Knife4j 接口文档
@@ -81,13 +85,35 @@ china-post:
 huomc:
   base-url: https://vstn.huomc.com
   # TokenID 示例值：745（请替换为您的真实 TokenID）
-  token-id: 745
+  token-id: ${WAREHOUSE_HUOMC_TOKEN_ID:745}
   # AccessToken（请替换为您的真实 AccessToken，切勿硬编码在代码中）
-  access-token: 65R6dggTkMBHYoFmssIyICvuG9Qy9PYB
+  access-token: ${WAREHOUSE_HUOMC_ACCESS_TOKEN:}
   connect-timeout: 10000
   read-timeout: 30000
 
 logging:
   level:
-    com.warehouse: debug
+    com.warehouse: ${WAREHOUSE_LOG_LEVEL:info}
     org.springframework.security: info
+
+warehouse:
+  security:
+    secure-cookie: ${WAREHOUSE_SECURE_COOKIE:true}
+    allowed-origins: ${WAREHOUSE_ALLOWED_ORIGINS:}
+  wechat:
+    pay:
+      app-id: ${WAREHOUSE_WECHAT_PAY_APP_ID:}
+      merchant-id: ${WAREHOUSE_WECHAT_PAY_MERCHANT_ID:}
+      merchant-serial: ${WAREHOUSE_WECHAT_PAY_MERCHANT_SERIAL:}
+      private-key-path: ${WAREHOUSE_WECHAT_PAY_PRIVATE_KEY_PATH:}
+      public-key-path: ${WAREHOUSE_WECHAT_PAY_PUBLIC_KEY_PATH:}
+      public-key-id: ${WAREHOUSE_WECHAT_PAY_PUBLIC_KEY_ID:}
+      api-v3-key: ${WAREHOUSE_WECHAT_PAY_API_V3_KEY:}
+      notify-url: ${WAREHOUSE_WECHAT_PAY_NOTIFY_URL:}
+    official:
+      app-id: ${WAREHOUSE_WECHAT_OA_APP_ID:}
+      secret: ${WAREHOUSE_WECHAT_OA_SECRET:}
+      notification-page: ${WAREHOUSE_WECHAT_OA_NOTIFICATION_PAGE:}
+      template-id: ${WAREHOUSE_WECHAT_OA_TEMPLATE_ID:}
+      order-field: ${WAREHOUSE_WECHAT_OA_ORDER_FIELD:}
+      amount-field: ${WAREHOUSE_WECHAT_OA_AMOUNT_FIELD:}

@@ -16,8 +16,8 @@
 | Tailwind CSS | ^3.x | UI 样式系统 |
 | Element Plus | ^2.13 | 通知/消息组件 |
 | Axios | ^1.14 | HTTP 请求 |
-| Plus Jakarta Sans | — | 品牌字体 |
-| Material Symbols | — | 图标系统 |
+| 系统字体 | — | 界面文字 |
+| Material Symbols | — | 本地图标字体 |
 
 ---
 
@@ -96,8 +96,8 @@ frontend/
 ### 设计原则
 - **无边框分割**：用色彩层次替代 `1px border`，卡片通过背景色值差异区分层级
 - **圆角标准**：`xl = 0.75rem (12px)`，按钮/卡片统一使用
-- **字体**：Plus Jakarta Sans（品牌字体），通过 Google Fonts CDN 加载
-- **图标**：Material Symbols Outlined，通过 `font-variation-settings` 控制样式
+- **字体**使用操作系统自带的无衬线字体。
+- **图标**使用随前端构建部署的 `src/assets/fonts/material-symbols-outlined.woff2`。新增 Material Symbols 图标时，按 [官方指南](https://developers.google.com/fonts/docs/material_symbols) 将源码中使用的图标名称按字母排序并传给 `icon_names`，导出新的 WOFF2 替换本地文件。字体轴使用 `opsz,wght,FILL,GRAD@24,400..600,0..1,0`，用于保留默认、选中和填充样式。
 
 ### 两套主题
 - **用户端**：浅色（`#f6fafe` 背景），体现礼宾感和专业度

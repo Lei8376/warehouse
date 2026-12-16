@@ -4,11 +4,12 @@ import request from './request'
 
 export interface ParcelForecastPayload {
   trackingNo: string
-  goodsName?: string
+  preferredSlotCode?: string
 }
 
 export const parcelApi = {
   // ---- 用户端 ----
+  availableSlots: () => request.get('/user/parcel/available-slots'),
   /** 包裹预报 POST /user/parcel/forecast */
   forecast: (data: ParcelForecastPayload) => request.post('/user/parcel/forecast', data),
 
@@ -32,8 +33,10 @@ export const parcelApi = {
     request.post('/admin/wms/weigh', data),
 
   /** 分配国际运单（发货出库）POST /admin/wms/assign-shipment */
-  assignShipment: (data: { orderId: number; internationalNo?: string; carrier?: string; estimatedArrival?: string }) =>
+  assignShipment: (data: { orderId: number; internationalNo?: string; carrier?: string; estimatedArrival?: string; refreshOnly?: boolean; boxTrackingNos?: Record<string, string> }) =>
     request.post('/admin/wms/assign-shipment', data),
+
+  scanShipment: (trackingNo: string) => request.post('/admin/wms/scan-shipment', { trackingNo }),
 
   /** 导出面单 GET /admin/wms/label/{orderId} */
   exportLabel: (orderId: number) => request.get(`/admin/wms/label/${orderId}`),
@@ -48,19 +51,3 @@ export const parcelApi = {
     }),
 }
 
-// ---- 订单 API（对齐后端 /user/order）----
-export const orderApi = {
-  list: (params?: object) => request.get('/user/order/list', { params }),
-  detail: (id: number) => request.get(`/user/order/${id}`),
-  create: (data: any) => request.post('/user/order/create', data),
-  pay: (orderId: number) => request.post(`/user/order/${orderId}/pay`),
-  cancel: (orderId: number) => request.post(`/user/order/${orderId}/cancel`),
-  estimateFreight: (channelId: number, parcelId: number) =>
-    request.get('/user/order/estimate', { params: { channelId, parcelId } }),
-
-  // 管理员查待发货订单（用 wms parcels 过滤 PACKING 状态）
-  pendingShipment: () => request.get('/admin/wms/parcels', { params: { status: 3, size: 50 } }),
-  assignShipment: (data: any) => request.post('/admin/wms/assign-shipment', data),
-  createHuomcOrder: (orderId: number) => request.post(`/admin/wms/assign-shipment`, { orderId }),
-  adminList: (params?: object) => request.get('/admin/wms/parcels', { params }),
-}

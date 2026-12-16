@@ -7,6 +7,11 @@ import lombok.Data;
 public class WarehouseSaveRequest {
 
     private Long id;
+    private String senderName;
+    private String senderPhone;
+    private String senderAddress;
+    private String senderPostCode;
+
 
     @NotBlank(message = "仓库代码不能为空")
     private String code;

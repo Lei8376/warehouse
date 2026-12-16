@@ -13,9 +13,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Locale;
 
 @Tag(name = "基础数据字典", description = "异常类型/轨迹状态/费用类型等全局字典管理")
 @RestController
@@ -48,7 +50,7 @@ public class SysDictController {
 
     @Operation(summary = "查询所有字典类型列表（管理员）")
     @GetMapping("/admin/dict/types")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<List<String>> listTypes() {
         List<SysDict> all = dictMapper.selectList(
                 new LambdaQueryWrapper<SysDict>().eq(SysDict::getDeleted, 0)
@@ -63,7 +65,7 @@ public class SysDictController {
 
     @Operation(summary = "查询指定类型字典列表（管理员）")
     @GetMapping("/admin/dict/list")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<List<SysDict>> adminList(
             @Parameter(description = "字典类型") @RequestParam(required = false) String dictType) {
         LambdaQueryWrapper<SysDict> wrapper = new LambdaQueryWrapper<SysDict>()
@@ -76,8 +78,10 @@ public class SysDictController {
 
     @Operation(summary = "新增字典项（管理员）")
     @PostMapping("/admin/dict")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<Void> add(@Valid @RequestBody SysDictDTO dto) {
+        boolean country = "COUNTRY".equals(dto.getDictType());
+        if (country) dto.setDictCode(normalizeCountryCode(dto));
         Long exists = dictMapper.selectCount(
                 new LambdaQueryWrapper<SysDict>()
                         .eq(SysDict::getDictType, dto.getDictType())
@@ -95,13 +99,18 @@ public class SysDictController {
         dict.setSortOrder(dto.getSortOrder() != null ? dto.getSortOrder() : 0);
         dict.setRemark(dto.getRemark());
         dict.setIsSystem(0);
-        dictMapper.insert(dict);
+        if (country && dictMapper.restoreCountry(dict) > 0) return Result.success();
+        try {
+            dictMapper.insert(dict);
+        } catch (DuplicateKeyException error) {
+            throw new BusinessException("此字典代码已存在");
+        }
         return Result.success();
     }
 
     @Operation(summary = "修改字典项（管理员）")
     @PutMapping("/admin/dict/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<Void> update(@PathVariable Long id, @Valid @RequestBody SysDictDTO dto) {
         SysDict existing = dictMapper.selectById(id);
         if (existing == null || existing.getDeleted() == 1) {
@@ -109,6 +118,10 @@ public class SysDictController {
         }
         if (existing.getIsSystem() != null && existing.getIsSystem() == 1) {
             throw new BusinessException("系统内置字典项不可修改代码和类型");
+        }
+        if ("COUNTRY".equals(existing.getDictType()) &&
+                (!existing.getDictType().equals(dto.getDictType()) || !existing.getDictCode().equals(normalizeCountryCode(dto)))) {
+            throw new BusinessException("已保存的国家代码不可修改，请新增正确的代码");
         }
         LambdaUpdateWrapper<SysDict> update = new LambdaUpdateWrapper<SysDict>()
                 .eq(SysDict::getId, id)
@@ -122,7 +135,7 @@ public class SysDictController {
 
     @Operation(summary = "删除字典项（管理员）")
     @DeleteMapping("/admin/dict/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<Void> delete(@PathVariable Long id) {
         SysDict existing = dictMapper.selectById(id);
         if (existing == null) {
@@ -134,4 +147,12 @@ public class SysDictController {
         dictMapper.deleteById(id);
         return Result.success();
     }
+    private String normalizeCountryCode(SysDictDTO dto) {
+        String code = dto.getDictCode().strip().toUpperCase(Locale.ROOT);
+        if (!code.matches("[A-Z]{2}")) {
+            throw new BusinessException("国家代码须为两个英文字母，例如 CN");
+        }
+        return code;
+    }
+
 }

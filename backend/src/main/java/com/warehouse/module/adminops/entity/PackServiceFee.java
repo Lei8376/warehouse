@@ -13,6 +13,11 @@ import java.time.LocalDateTime;
 public class PackServiceFee {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String warehouseCode;
+    private String category;
+    private String unit;
+    private BigDecimal cost;
+
     private String name;
     private BigDecimal price;
     private Integer enabled;

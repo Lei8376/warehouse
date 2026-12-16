@@ -32,12 +32,12 @@
             </div>
             <div>
               <p class="font-bold text-on-surface text-sm">{{ item.orderNo }}</p>
-              <p class="text-xs text-on-surface-variant mt-0.5">国际单号：{{ item.internationalNo || '待分配' }}</p>
+              <p class="text-xs text-on-surface-variant mt-0.5">{{ item.shippingBoxes?.length > 1 ? item.shippingBoxes.length + ' 个成品箱' : item.shippingBoxes?.[0]?.trackNo || item.internationalNo || '待分配运单号' }}</p>
             </div>
           </div>
           <div class="text-right">
-            <span :class="['px-2.5 py-1 rounded-full text-xs font-bold', trackStatusBadge(item.trackStatus)]">
-              {{ item.trackContent || '待更新' }}
+            <span :class="['px-2.5 py-1 rounded-full text-xs font-bold', trackStatusBadge(item.trackList?.[0]?.trackStatusCode)]">
+              {{ item.trackList?.[0]?.trackContent || '待更新' }}
             </span>
             <p class="text-xs text-on-surface-variant mt-1.5">{{ formatDate(item.trackTime) }}</p>
           </div>
@@ -60,7 +60,10 @@
         </button>
         <div>
           <h3 class="font-bold text-on-surface">{{ selectedOrder.orderNo }}</h3>
-          <p class="text-xs text-on-surface-variant">{{ selectedOrder.internationalNo }}</p>
+          <p v-if="!selectedOrder.shippingBoxes?.length" class="text-xs text-on-surface-variant">{{ selectedOrder.internationalNo }}</p>
+          <p v-for="box in selectedOrder.shippingBoxes" :key="box.boxNo" class="break-all text-xs text-on-surface-variant">
+            {{ box.boxNo }} · {{ box.trackNo }}
+          </p>
         </div>
         <button @click="syncTrack" :disabled="syncing" class="ml-auto flex items-center gap-1.5 px-4 py-2 bg-primary/10 hover:bg-primary/20 text-primary rounded-xl text-sm font-bold transition-all">
           <span :class="['material-symbols-outlined text-sm', syncing ? 'animate-spin' : '']">sync</span>
@@ -131,22 +134,26 @@ async function loadSummary() {
 
 async function viewDetail(item: any) {
   selectedOrder.value = item
+  tracks.value = []
   trackLoading.value = true
   try {
     const res: any = await trackingApi.byOrder(item.orderId)
-    tracks.value = Array.isArray(res.data) ? res.data : []
+    if (selectedOrder.value?.orderId !== item.orderId) return
+    selectedOrder.value = res.data || item
+    tracks.value = Array.isArray(res.data?.trackList) ? res.data.trackList : []
   } finally {
-    trackLoading.value = false
+    if (selectedOrder.value?.orderId === item.orderId) trackLoading.value = false
   }
 }
 
 async function syncTrack() {
   if (!selectedOrder.value) return
+  const orderId = selectedOrder.value.orderId
   syncing.value = true
   try {
-    await trackingApi.syncByOrder(selectedOrder.value.orderId)
+    await trackingApi.syncByOrder(orderId)
     ElMessage.success('轨迹已刷新')
-    await viewDetail(selectedOrder.value)
+    if (selectedOrder.value?.orderId === orderId) await viewDetail(selectedOrder.value)
   } finally {
     syncing.value = false
   }
@@ -154,6 +161,10 @@ async function syncTrack() {
 
 function trackStatusBadge(status: string) {
   const map: Record<string, string> = {
+    ND: 'bg-secondary-container text-on-secondary-container',
+    CC: 'bg-green-100 text-green-700',
+    AC: 'bg-error-container text-on-error-container',
+    AD: 'bg-error-container text-on-error-container',
     IN_TRANSIT: 'bg-secondary-container text-on-secondary-container',
     DELIVERED: 'bg-green-100 text-green-700',
     EXCEPTION: 'bg-error-container text-on-error-container',

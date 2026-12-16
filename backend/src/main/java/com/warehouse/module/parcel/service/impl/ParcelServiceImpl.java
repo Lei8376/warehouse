@@ -1,12 +1,18 @@
 package com.warehouse.module.parcel.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.warehouse.common.BusinessException;
 import com.warehouse.common.ErrorCode;
+import com.warehouse.module.adminops.entity.WarehouseConfig;
+import com.warehouse.module.adminops.mapper.WarehouseConfigMapper;
+import com.warehouse.module.adminops.service.WarehouseWorkflow;
 import com.warehouse.module.agent.entity.UserAgentBind;
 import com.warehouse.module.agent.mapper.UserAgentBindMapper;
+import com.warehouse.module.order.entity.PackageLogEntry;
+import com.warehouse.module.order.mapper.PackageLogEntryMapper;
 import com.warehouse.module.parcel.dto.ParcelForecastDTO;
 import com.warehouse.module.parcel.dto.ParcelItemDTO;
 import com.warehouse.module.parcel.entity.Parcel;
@@ -19,6 +25,7 @@ import com.warehouse.module.user.entity.SysUser;
 import com.warehouse.module.user.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
@@ -35,13 +42,31 @@ public class ParcelServiceImpl implements ParcelService {
     private final ParcelItemMapper parcelItemMapper;
     private final UserAgentBindMapper userAgentBindMapper;
     private final SysUserMapper sysUserMapper;
+    private final WarehouseConfigMapper warehouseConfigMapper;
+    private final PackageLogEntryMapper packageLogEntryMapper;
+    private final WarehouseWorkflow warehouseWorkflow;
+
+    @Override
+    public List<ParcelService.AvailableSlot> availableSlots() {
+        return warehouseConfigMapper.selectList(new LambdaQueryWrapper<WarehouseConfig>()
+                        .eq(WarehouseConfig::getStatus, 1)
+                        .orderByAsc(WarehouseConfig::getWarehouseCode, WarehouseConfig::getFullSlotCode))
+                .stream().filter(slot -> slot.getFullSlotCode().length() <= 32)
+                .map(slot -> new ParcelService.AvailableSlot(slot.getFullSlotCode(), slot.getWarehouseCode(), slot.getWarehouseName()))
+                .toList();
+    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void forecast(Long userId, ParcelForecastDTO dto) {
+    public ForecastResult forecast(Long userId, ParcelForecastDTO dto) {
+        int forecastStatus = warehouseWorkflow.forecastStatus();
         // 检查快递单号是否重复
-        Parcel existing = parcelMapper.findByTrackingNo(dto.getTrackingNo());
-        if (existing != null) {
+        String trackingNo = dto.getTrackingNo().strip();
+        if (trackingNo.chars().anyMatch(ch -> Character.isWhitespace(ch) || Character.isISOControl(ch))) {
+            throw new BusinessException("快递单号不能含空格或换行，请核对面单");
+        }
+        Parcel existing = parcelMapper.findByTrackingNo(trackingNo);
+        if (existing != null && !Long.valueOf(0).equals(existing.getUserId())) {
             throw new BusinessException(ErrorCode.PARCEL_TRACKING_EXISTS);
         }
 
@@ -55,13 +80,23 @@ public class ParcelServiceImpl implements ParcelService {
         SysUser user = sysUserMapper.selectById(userId);
         parcel.setCustomerCode(resolveCustomerCode(user));
         parcel.setCustomerLevel("STANDARD");
-        parcel.setTrackingNo(dto.getTrackingNo());
+        parcel.setTrackingNo(trackingNo);
         parcel.setCarrier(dto.getCarrier());
         parcel.setGoodsName(dto.getGoodsName());
         parcel.setDeclaredValue(dto.getDeclaredValue());
         parcel.setSystemNo(generateSystemNo());
         parcel.setWarehouseCode("WH-A1");
         parcel.setReceivingOrg("广州仓");
+        if (StringUtils.hasText(dto.getPreferredSlotCode())
+                && (existing == null || existing.getStatus() != Parcel.Status.IN_STOCK)) {
+            String slotCode = dto.getPreferredSlotCode().strip();
+            WarehouseConfig slot = warehouseConfigMapper.selectOne(new LambdaQueryWrapper<WarehouseConfig>()
+                    .eq(WarehouseConfig::getFullSlotCode, slotCode).eq(WarehouseConfig::getStatus, 1));
+            if (slot == null) throw new BusinessException("该库位已不可用，请重新选择");
+            parcel.setPreferredSlotCode(slot.getFullSlotCode());
+            parcel.setWarehouseCode(slot.getWarehouseCode());
+            parcel.setReceivingOrg(slot.getWarehouseName());
+        }
         parcel.setQuantity(dto.getQuantity() != null ? dto.getQuantity() : 1);
         parcel.setRemark(dto.getRemark());
 
@@ -75,10 +110,20 @@ public class ParcelServiceImpl implements ParcelService {
         parcel.setDeclareType(dto.getDeclareType() != null ? dto.getDeclareType() : "1");
         parcel.setDeclareCurrCode(dto.getDeclareCurrCode() != null ? dto.getDeclareCurrCode() : "USD");
 
-        // 用户预报后直接进入待入库，签收功能保留给人工登记/特殊复核场景。
-        parcel.setStatus(Parcel.Status.PENDING_IN);
+        parcel.setStatus(forecastStatus);
         parcel.setIsAbnormal(0);
-        parcelMapper.insert(parcel);
+        if (existing == null) {
+            try {
+                parcelMapper.insert(parcel);
+            } catch (DuplicateKeyException e) {
+                if (e.getMostSpecificCause().getMessage() == null
+                        || !e.getMostSpecificCause().getMessage().contains("uk_tracking_no")) throw e;
+                existing = parcelMapper.lockByTrackingNo(trackingNo);
+                if (existing == null) throw new BusinessException(ErrorCode.PARCEL_TRACKING_EXISTS);
+            }
+        }
+        boolean claimed = existing != null;
+        if (claimed) claimUnassigned(existing, parcel, userId);
 
         // 保存商品明细（对应邮政接口 cargo 节点）
         if (!CollectionUtils.isEmpty(dto.getItems())) {
@@ -129,6 +174,51 @@ public class ParcelServiceImpl implements ParcelService {
 
         log.info("用户 {} 预报包裹成功，单号：{}，商品明细：{}条", userId, dto.getTrackingNo(),
                 dto.getItems() != null ? dto.getItems().size() : 0);
+        return new ForecastResult(claimed, parcel.getStatus() == Parcel.Status.IN_STOCK, parcel.getStatus());
+    }
+
+    private void claimUnassigned(Parcel existing, Parcel draft, Long userId) {
+        Parcel current = parcelMapper.lockByTrackingNo(existing.getTrackingNo());
+        if (current == null || !Long.valueOf(0).equals(current.getUserId())) {
+            throw new BusinessException(ErrorCode.PARCEL_TRACKING_EXISTS);
+        }
+        boolean inStock = current.getStatus() == Parcel.Status.IN_STOCK;
+        if (!inStock && current.getStatus() != Parcel.Status.PENDING_SIGN && current.getStatus() != Parcel.Status.PENDING_IN) {
+            throw new BusinessException("该包裹当前无法关联，请联系仓库核对");
+        }
+        boolean skipPendingSign = current.getStatus() == Parcel.Status.PENDING_SIGN
+                && draft.getStatus() == Parcel.Status.PENDING_IN;
+        parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
+                .eq(Parcel::getId, current.getId()).eq(Parcel::getUserId, 0L)
+                .set(skipPendingSign, Parcel::getStatus, Parcel.Status.PENDING_IN)
+                .set(Parcel::getUserId, userId)
+                .set(Parcel::getAgentId, draft.getAgentId())
+                .set(Parcel::getCustomerCode, draft.getCustomerCode())
+                .set(Parcel::getCustomerLevel, draft.getCustomerLevel())
+                .set(draft.getCarrier() != null, Parcel::getCarrier, draft.getCarrier())
+                .set(draft.getGoodsName() != null, Parcel::getGoodsName, draft.getGoodsName())
+                .set(draft.getDeclaredValue() != null, Parcel::getDeclaredValue, draft.getDeclaredValue())
+                .set(draft.getRemark() != null, Parcel::getRemark, draft.getRemark())
+                .set(!inStock && draft.getPreferredSlotCode() != null, Parcel::getPreferredSlotCode, draft.getPreferredSlotCode())
+                .set(Parcel::getQuantity, draft.getQuantity())
+                .set(Parcel::getBatteryFlag, draft.getBatteryFlag())
+                .set(Parcel::getMailFlag, draft.getMailFlag())
+                .set(Parcel::getPrepaymentOfVat, draft.getPrepaymentOfVat())
+                .set(Parcel::getValuableFlag, draft.getValuableFlag())
+                .set(Parcel::getUndeliveryOption, draft.getUndeliveryOption())
+                .set(Parcel::getDeclareSource, draft.getDeclareSource())
+                .set(Parcel::getDeclareType, draft.getDeclareType())
+                .set(Parcel::getDeclareCurrCode, draft.getDeclareCurrCode()));
+        draft.setId(current.getId());
+        draft.setStatus(skipPendingSign ? Parcel.Status.PENDING_IN : current.getStatus());
+        PackageLogEntry entry = new PackageLogEntry();
+        entry.setParcelId(current.getId());
+        entry.setTrackingNo(current.getTrackingNo());
+        entry.setOperationType("PACKAGE_CLAIM_BY_FORECAST");
+        entry.setDescription("用户预报单号，关联已登记的无主件");
+        entry.setOperatorId(userId);
+        entry.setOperatorRole("USER");
+        packageLogEntryMapper.insert(entry);
     }
 
     @Override
@@ -153,12 +243,13 @@ public class ParcelServiceImpl implements ParcelService {
         if (parcel == null || parcel.getDeleted() == 1) {
             throw new BusinessException(ErrorCode.PARCEL_NOT_FOUND);
         }
-        if (!parcel.getUserId().equals(userId)) {
+        if (!userId.equals(parcel.getUserId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         ParcelVO vo = toVO(parcel);
         // 携带商品明细
         vo.setItems(parcelItemMapper.findByParcelId(parcelId));
+        vo.setInboundImages(parcel.getInboundImages());
         return vo;
     }
 
@@ -169,7 +260,7 @@ public class ParcelServiceImpl implements ParcelService {
         vo.setAgentId(parcel.getAgentId());
         vo.setCustomerCode(parcel.getCustomerCode());
         vo.setCustomerLevel(parcel.getCustomerLevel());
-        vo.setTrackingNo(parcel.getTrackingNo());
+        vo.setTrackingNo(parcel.getWorkTrackingNo());
         vo.setSystemNo(parcel.getSystemNo());
         vo.setCarrier(parcel.getCarrier());
         vo.setGoodsName(parcel.getGoodsName());
@@ -183,6 +274,7 @@ public class ParcelServiceImpl implements ParcelService {
         vo.setProfitAmount(parcel.getProfitAmount());
         vo.setQuantity(parcel.getQuantity());
         vo.setShelfNo(parcel.getShelfNo());
+        vo.setPreferredSlotCode(parcel.getPreferredSlotCode());
         vo.setWarehouseCode(parcel.getWarehouseCode());
         vo.setStatus(parcel.getStatus());
         vo.setTransportMode(parcel.getTransportMode());

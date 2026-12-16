@@ -28,7 +28,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/admin/warehouse")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('MODULE_SHIPPING')")
 public class WarehouseController {
 
     private final WarehouseMapper warehouseMapper;
@@ -57,8 +57,7 @@ public class WarehouseController {
         return Result.success(wh);
     }
 
-    @PostMapping
-    @PutMapping
+    @RequestMapping(method={RequestMethod.POST, RequestMethod.PUT})
     public Result<Warehouse> save(@Valid @RequestBody WarehouseSaveRequest req) {
         // 检查 code 唯一
         Long count = warehouseMapper.selectCount(new LambdaQueryWrapper<Warehouse>()
@@ -68,8 +67,13 @@ public class WarehouseController {
 
         Warehouse wh = req.getId() != null ? warehouseMapper.selectById(req.getId()) : new Warehouse();
         if (wh == null) return Result.fail("仓库不存在");
+        if (wh.getId()!=null && !req.getCode().equals(wh.getCode())) return Result.fail("已创建的仓库代码不可更改");
         wh.setCode(req.getCode());
         wh.setName(req.getName());
+        wh.setSenderName(req.getSenderName());
+        wh.setSenderPhone(req.getSenderPhone());
+        wh.setSenderAddress(req.getSenderAddress());
+        wh.setSenderPostCode(req.getSenderPostCode());
         wh.setProvince(req.getProvince());
         wh.setCity(req.getCity());
         wh.setDistrict(req.getDistrict());
@@ -114,6 +118,11 @@ public class WarehouseController {
 
     // ======================== 库位 CRUD ========================
 
+    @GetMapping("/{warehouseCode}/zones")
+    public Result<List<String>> zones(@PathVariable String warehouseCode) {
+        return Result.success(warehouseConfigMapper.zones(warehouseCode));
+    }
+
     @GetMapping("/{warehouseCode}/slots")
     public Result<List<Map<String, Object>>> slots(@PathVariable String warehouseCode) {
         return Result.success(adminOpsService.listSlotsWithOccupancy(warehouseCode));
@@ -124,8 +133,7 @@ public class WarehouseController {
         return Result.success(adminOpsService.listFreeSlots(warehouseCode));
     }
 
-    @PostMapping("/{warehouseCode}/slots")
-    @PutMapping("/{warehouseCode}/slots")
+    @RequestMapping(value="/{warehouseCode}/slots", method={RequestMethod.POST, RequestMethod.PUT})
     public Result<WarehouseConfig> saveSlot(
             @PathVariable String warehouseCode,
             @RequestBody WarehouseConfigSaveRequest req) {

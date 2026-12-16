@@ -1,8 +1,8 @@
 package com.warehouse.module.adminops.controller;
 
+import com.warehouse.module.adminops.dto.StockScope;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.warehouse.common.Result;
-import com.warehouse.module.adminops.dto.AdminCreatePackOrderRequest;
 import com.warehouse.module.adminops.dto.AdminCreatePackageRequest;
 import com.warehouse.module.adminops.dto.BulkWaybillActionRequest;
 import com.warehouse.module.adminops.dto.InboundPackageRequest;
@@ -15,24 +15,28 @@ import com.warehouse.module.adminops.dto.OrderPickDeleteRequest;
 import com.warehouse.module.adminops.dto.OrderPickScanRequest;
 import com.warehouse.module.adminops.dto.OrderPickUpdateRequest;
 import com.warehouse.module.adminops.dto.OrderQuoteConfirmRequest;
+import com.warehouse.module.adminops.dto.OrderPaymentReceiptRequest;
 import com.warehouse.module.adminops.dto.OutboundRequest;
 import com.warehouse.module.adminops.dto.PackageOutboundModifyRequest;
 import com.warehouse.module.adminops.dto.PackageBatchDeleteRequest;
 import com.warehouse.module.adminops.dto.PickRequestDTO;
-import com.warehouse.module.adminops.dto.PackageReturnRequest;
 import com.warehouse.module.adminops.dto.PackageSignRequest;
 import com.warehouse.module.adminops.dto.PackageTransferRequest;
+import com.warehouse.module.address.entity.ReceiverAddress;
+import com.warehouse.module.adminops.dto.StockActionRequest;
+import com.warehouse.module.adminops.dto.StockPickRequest;
+import com.warehouse.module.order.vo.OrderVO;
+import com.warehouse.module.order.service.OrderService;
 import com.warehouse.module.adminops.dto.WarehouseConfigSaveRequest;
 import com.warehouse.module.adminops.entity.WarehouseConfig;
 import com.warehouse.module.adminops.service.AdminOpsService;
 import com.warehouse.module.adminops.vo.AdminOrderListVO;
-import com.warehouse.module.adminops.vo.AdminPackOrderCreateResultVO;
 import com.warehouse.module.adminops.vo.AdminPackageVO;
-import com.warehouse.module.adminops.vo.InStockUserVO;
 import com.warehouse.module.adminops.vo.AdminWaybillVO;
 import com.warehouse.module.adminops.vo.OrderPackDetailVO;
 import com.warehouse.module.adminops.vo.OrderPickDetailVO;
 import com.warehouse.module.adminops.vo.OrderQuoteDetailVO;
+import com.warehouse.module.adminops.vo.StockRemovalRecord;
 import com.warehouse.security.SecurityUtil;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -49,10 +53,16 @@ import java.util.Map;
 @RestController
 @RequestMapping("/admin/ops")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('MODULE_SHIPPING')")
 public class AdminOpsController {
 
     private final AdminOpsService adminOpsService;
+    private final OrderService orderService;
+
+    @GetMapping("/stock/shipping-options")
+    public Result<List<OrderService.ShippingOption>> stockShippingOptions(@RequestParam String country) {
+        return Result.success(orderService.shippingOptions(country, true));
+    }
 
     @GetMapping("/waybills")
     public Result<IPage<AdminWaybillVO>> waybillList(
@@ -63,12 +73,45 @@ public class AdminOpsController {
         return Result.success(adminOpsService.pageWaybills(current, size, status, keyword));
     }
 
+    private final com.warehouse.module.cancellation.ParcelCancellationService cancellations;
+
+    @GetMapping("/work-counts")
+    public Result<Map<String, Long>> workCounts(@RequestParam(required = false) String warehouseCode) {
+        var counts = adminOpsService.workCounts(warehouseCode);
+        counts.put("package-return", cancellations.pendingCount(warehouseCode));
+        return Result.success(counts);
+    }
+
+    @GetMapping("/stock/customers")
+    public Result<List<Map<String, Object>>> stockCustomers(@RequestParam String prefix,
+            @RequestParam(required = false) String warehouseCode) {
+        return Result.success(adminOpsService.stockCustomers(prefix, warehouseCode));
+    }
+
+    @GetMapping("/stock/counts")
+    public Result<Map<String, Long>> stockCounts(@ModelAttribute StockScope scope,
+            @RequestParam(required = false) String warehouseCode,
+            @RequestParam(required = false) String customerKeyword,
+            @RequestParam(required = false) String shelfNo,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
+            @RequestParam(required = false) String trackingNo) {
+        return Result.success(adminOpsService.stockCounts(scope, warehouseCode, customerKeyword, shelfNo, dateFrom, dateTo, trackingNo));
+    }
+
     @GetMapping("/packages")
     public Result<IPage<AdminPackageVO>> packageList(
             @RequestParam(defaultValue = "1") Integer current,
             @RequestParam(defaultValue = "20") Integer size,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String searchType,
+            @RequestParam(required = false) String trackingNo,
+            @RequestParam(required = false) Long customerId,
+            @RequestParam(required = false) String customerKeyword,
+            @RequestParam(required = false) String warehouseCode,
+            @RequestParam(required = false) String shelfNo,
+            @ModelAttribute StockScope scope,
+            @RequestParam(defaultValue = "false") boolean unclaimed,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo) {
@@ -78,38 +121,51 @@ public class AdminOpsController {
         }
         return Result.success(adminOpsService.pagePackages(current, size,
                 "outbound".equals(status) ? null : statusInt,
-                "outbound".equals(status), keyword, searchType, dateFrom, dateTo));
+                "outbound".equals(status), keyword, searchType, dateFrom, dateTo, trackingNo, customerId, customerKeyword, warehouseCode, shelfNo, unclaimed, scope));
     }
 
-    @GetMapping("/packages/in-stock-users")
-    public Result<IPage<InStockUserVO>> inStockUsers(
+    @GetMapping("/stock/removals")
+    public Result<IPage<StockRemovalRecord>> stockRemovals(
             @RequestParam(defaultValue = "1") Integer current,
             @RequestParam(defaultValue = "20") Integer size,
-            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String trackingNo, @RequestParam(required = false) String warehouse,
+            @RequestParam(required = false) String customer,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo) {
-        return Result.success(adminOpsService.pageInStockUsers(current, size, keyword, dateFrom, dateTo));
+        return Result.success(adminOpsService.pageStockRemovals(current, size, trackingNo, warehouse, customer, dateFrom, dateTo));
     }
 
-    @GetMapping("/users/{userId}/in-stock-parcels")
-    public Result<List<AdminPackageVO>> userInStockParcels(
-            @PathVariable Long userId,
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String warehouseCode,
+    @GetMapping("/stock/locate")
+    public Result<AdminPackageVO> locateStock(@RequestParam String trackingNo) {
+        return Result.success(adminOpsService.locatePackage(trackingNo));
+    }
+
+    @GetMapping("/stock/rack")
+    public Result<List<Map<String, Object>>> stockRack(
+            @RequestParam String warehouseCode,
+            @RequestParam(required = false) String shelfNo,
+            @ModelAttribute StockScope scope,
+            @RequestParam(defaultValue = "false") boolean unclaimed,
+            @RequestParam(required = false) String customerKeyword,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo) {
-        return Result.success(adminOpsService.listUserInStockParcels(userId, keyword, warehouseCode, dateFrom, dateTo));
+        return Result.success(adminOpsService.stockRack(scope, warehouseCode, shelfNo, unclaimed, customerKeyword, dateFrom, dateTo));
     }
 
-    @GetMapping("/users/{userId}/addresses")
-    public Result<List<Map<String, Object>>> userAddresses(@PathVariable Long userId) {
-        return Result.success(adminOpsService.listUserAddresses(userId));
+    @GetMapping("/stock/{parcelId}/pick-addresses")
+    public Result<List<ReceiverAddress>> stockPickAddresses(@PathVariable Long parcelId) {
+        return Result.success(adminOpsService.stockPickAddresses(parcelId));
     }
 
-    @PostMapping("/pack-orders")
-    public Result<AdminPackOrderCreateResultVO> createPackOrder(@RequestBody AdminCreatePackOrderRequest request) {
-        return Result.success(adminOpsService.createAdminPackOrder(request,
-                SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole()));
+    @PostMapping("/stock/pick")
+    public Result<OrderVO> submitStockPick(@Valid @RequestBody StockPickRequest request) {
+        return Result.success(adminOpsService.submitStockPick(request, SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole()));
+    }
+
+    @PostMapping("/stock/actions")
+    public Result<Void> applyStockAction(@Valid @RequestBody StockActionRequest request) {
+        adminOpsService.applyStockAction(request, SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole());
+        return Result.success();
     }
 
     @GetMapping("/orders")
@@ -121,8 +177,15 @@ public class AdminOpsController {
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) String customerCode,
             @RequestParam(required = false) LocalDate dateFrom,
-            @RequestParam(required = false) LocalDate dateTo) {
-        return Result.success(adminOpsService.pageOrders(current, size, status, keyword, userId, customerCode, dateFrom, dateTo));
+            @RequestParam(required = false) LocalDate dateTo,
+            @RequestParam(required = false) String customerKeyword,
+            @RequestParam(required = false) String shelfNo,
+            @RequestParam(required = false) String warehouseCode,
+            @RequestParam(required = false) String zoneCode,
+            @RequestParam(defaultValue = "false") boolean noZone,
+            @RequestParam(required = false) String position) {
+        return Result.success(adminOpsService.pageOrders(current, size, status, keyword, userId, customerCode, dateFrom, dateTo,
+                customerKeyword, shelfNo, warehouseCode, zoneCode, noZone, position));
     }
 
     @PostMapping("/orders/batch-delete")
@@ -141,6 +204,14 @@ public class AdminOpsController {
     @GetMapping("/orders/{id}/pick-detail")
     public Result<OrderPickDetailVO> orderPickDetail(@PathVariable Long id) {
         return Result.success(adminOpsService.getOrderPickDetail(id));
+    }
+
+    @GetMapping("/orders/pick/lookup")
+    public Result<Long> findPickOrder(@RequestParam String trackingNo) {
+        if (!org.springframework.util.StringUtils.hasText(trackingNo) || trackingNo.length() > 64) {
+            throw new com.warehouse.common.BusinessException("请输入有效的快递单号");
+        }
+        return Result.success(adminOpsService.findPickOrder(trackingNo));
     }
 
     @PostMapping("/orders/{id}/pick/scan")
@@ -207,6 +278,52 @@ public class AdminOpsController {
         return Result.success();
     }
 
+    @PostMapping("/orders/{id}/payment/receipt")
+    public Result<Void> recordPaymentReceipt(@PathVariable Long id, @Valid @RequestBody OrderPaymentReceiptRequest request) {
+        adminOpsService.recordPaymentReceipt(id, request, SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole());
+        return Result.success();
+    }
+
+    private final org.springframework.jdbc.core.JdbcTemplate historyJdbc;
+
+    @GetMapping("/records/{kind:parcel|order}/{id}")
+    public Result<Map<String, Object>> recordDetail(@PathVariable String kind, @PathVariable Long id) {
+        return Result.success(adminOpsService.recordDetail(kind, id));
+    }
+
+    @GetMapping("/records/{kind:parcel|order}/{id}/history")
+    public Result<List<Map<String, Object>>> recordHistory(@PathVariable String kind, @PathVariable Long id,
+            @RequestParam(defaultValue = "0") int offset) {
+        String events = "parcel".equals(kind) ? """
+                SELECT '入库' description, in_time event_time FROM parcel WHERE id=?
+                UNION SELECT '入库', l.created_at FROM package_logs l
+                  WHERE parcel_id=? AND operation_type IN ('PACKAGE_INBOUND','FIRST_INBOUND_SNAPSHOT','RETURN_RESTOCK')
+                  AND NOT EXISTS (SELECT 1 FROM parcel p WHERE p.id=parcel_id AND ABS(TIMESTAMPDIFF(SECOND,p.in_time,l.created_at)) < 2)
+                UNION SELECT '下架出库', outbound_time FROM parcel WHERE id=?
+                UNION SELECT '扫码出库', b.dispatched_at FROM pack_order_item i
+                  JOIN pack_order_box b ON i.order_id=b.order_id AND (i.packed_box_id=b.id OR
+                    (i.packed_box_id IS NULL AND (SELECT COUNT(*) FROM pack_order_box x WHERE x.order_id=i.order_id)=1))
+                  WHERE i.parcel_id=?
+                UNION SELECT '退货寄出', created_at FROM package_logs WHERE parcel_id=? AND operation_type='RETURN_SHIP'
+                """ : """
+                SELECT '打包完成' description, pack_time event_time FROM pack_order WHERE id=?
+                UNION SELECT '确认报价', COALESCE(quote_time,quoted_at) FROM pack_order WHERE id=?
+                UNION SELECT '付款到账', pay_time FROM pack_order WHERE id=?
+                UNION SELECT '运单生成', MIN(created_at) FROM order_logs WHERE order_id=? AND operation_type='WAYBILL_READY'
+                UNION SELECT '运单建档', MIN(created_at) FROM shipment s WHERE order_id=?
+                  AND COALESCE(NULLIF(international_no,''),NULLIF(channel_waybill_no,''),NULLIF(provider_waybill_no,''),NULLIF(huomc_waybill_no,'')) IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM order_logs l WHERE l.order_id=s.order_id AND l.operation_type='WAYBILL_READY')
+                """;
+        String table = "parcel".equals(kind) ? "parcel" : "pack_order";
+        String sql = """
+                SELECT description, DATE_FORMAT(event_time,'%%Y-%%m-%%dT%%H:%%i:%%s') AS createdAt
+                FROM (%s) events WHERE event_time IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM %s WHERE id=? AND deleted=0)
+                ORDER BY event_time DESC, description LIMIT 11 OFFSET ?
+                """.formatted(events, table);
+        return Result.success(historyJdbc.queryForList(sql, id,id,id,id,id,id, Math.max(0, offset)));
+    }
+
     @GetMapping("/orders/{id}/logs")
     public Result<List<Map<String, Object>>> orderLogs(@PathVariable Long id) {
         return Result.success(adminOpsService.orderLogs(id));
@@ -231,6 +348,12 @@ public class AdminOpsController {
     @PostMapping("/packages/create")
     public Result<AdminPackageVO> createPendingSign(@Valid @RequestBody AdminCreatePackageRequest request) {
         return Result.success(adminOpsService.createPendingSignPackage(request,
+                SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole()));
+    }
+
+    @PostMapping("/packages/create-inbound")
+    public Result<AdminPackageVO> createPendingInbound(@Valid @RequestBody AdminCreatePackageRequest request) {
+        return Result.success(adminOpsService.createPendingInboundPackage(request,
                 SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole()));
     }
 
@@ -274,6 +397,62 @@ public class AdminOpsController {
         return Result.success();
     }
 
+    public record ScanInboundRequest(
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 64) String trackingNo,
+            @jakarta.validation.constraints.Size(max = 32) String warehouseCode,
+            @jakarta.validation.constraints.Size(max = 32) String shelfNo,
+            @jakarta.validation.constraints.Size(max = 32) String zoneCode,
+            @jakarta.validation.constraints.Size(max = 32) String rowNo) {}
+
+    public record QueueInboundRequest(
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 32) String warehouseCode,
+            @jakarta.validation.constraints.Size(max = 32) String zoneCode,
+            @jakarta.validation.constraints.Size(max = 32) String rowNo,
+            @jakarta.validation.constraints.Size(max = 32) String shelfNo) {}
+
+    @PostMapping("/packages/{id}/queue-inbound")
+    public Result<AdminOpsService.ScanInboundResult> queueInbound(@PathVariable Long id,
+                                                                   @Valid @RequestBody QueueInboundRequest request) {
+        return Result.success(adminOpsService.queueInbound(id, request.warehouseCode(), request.zoneCode(), request.rowNo(), request.shelfNo(),
+                SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole()));
+    }
+
+    public record PendingPackageUpdate(
+            @jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max = 100)
+            List<@jakarta.validation.constraints.NotNull Long> ids,
+            @jakarta.validation.constraints.NotBlank String field,
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 255) String value) {}
+
+    @PutMapping("/packages/pending-batch")
+    public Result<Void> updatePendingPackages(@Valid @RequestBody PendingPackageUpdate request) {
+        adminOpsService.updatePendingPackages(request.ids(), request.field(), request.value().strip(),
+                SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole());
+        return Result.success();
+    }
+
+    public record ScanRestockRequest(
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 64) String trackingNo,
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 32) String warehouseCode,
+            @jakarta.validation.constraints.Size(max = 32) String zoneCode,
+            @jakarta.validation.constraints.Size(max = 32) String rowNo,
+            @jakarta.validation.constraints.Size(max = 32) String shelfNo) {}
+
+    @PostMapping("/packages/scan-restock/{id}")
+    public Result<String> scanRestock(@PathVariable Long id, @Valid @RequestBody ScanRestockRequest request) {
+        return Result.success(cancellations.confirmRestock(id, SecurityUtil.getCurrentUserId(),
+                request.trackingNo(), request.warehouseCode(), request.zoneCode(), request.rowNo(), request.shelfNo()));
+    }
+
+    @PostMapping("/packages/scan-inbound")
+    public Result<AdminOpsService.ScanInboundResult> scanInbound(@Valid @RequestBody ScanInboundRequest request) {
+        var restock = cancellations.previewRestock(request.trackingNo());
+        if (restock != null) {
+            return Result.success(new AdminOpsService.ScanInboundResult("CONFIRM_RESTOCK", null, null, restock));
+        }
+        return Result.success(adminOpsService.scanInbound(request.trackingNo(), request.warehouseCode(), request.zoneCode(), request.rowNo(), request.shelfNo(),
+                SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole()));
+    }
+
     @PostMapping("/packages/{id}/inbound")
     public Result<Void> inboundPackage(@PathVariable Long id, @Valid @RequestBody InboundPackageRequest request) {
         request.setParcelId(id);
@@ -287,11 +466,6 @@ public class AdminOpsController {
         return Result.success();
     }
 
-    @PostMapping("/packages/return")
-    public Result<Void> returnPackage(@Valid @RequestBody PackageReturnRequest request) {
-        adminOpsService.returnPackage(request, SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole());
-        return Result.success();
-    }
 
     @PostMapping("/waybills/bulk")
     public Result<Void> bulkWaybills(@Valid @RequestBody BulkWaybillActionRequest request) {
@@ -359,6 +533,10 @@ public class AdminOpsController {
 
     @PostMapping("/logs")
     public Result<Void> writeOperationLog(@RequestBody OperationLogRequest request) {
+        String targetType = request.getTargetType();
+        if (targetType == null || !List.of("ORDER", "PACKAGE", "PARCEL", "WAYBILL", "BULK").contains(targetType)) {
+            throw new org.springframework.security.access.AccessDeniedException("该日志类型由后端记录");
+        }
         adminOpsService.writeOperationLog(request, SecurityUtil.getCurrentUserId(), SecurityUtil.getCurrentRole());
         return Result.success();
     }

@@ -26,14 +26,12 @@ public class HuoMcApiConfig {
 
     /**
      * TokenID（在货满舱个人中心 → API管理 中获取）
-     * 示例：745（即您提供的密钥 ID 部分）
      * 请在 application.yml 中配置，切勿硬编码
      */
     private String tokenId;
 
     /**
      * AccessToken（货满舱平台分配的访问令牌，用于签名生成）
-     * 示例：65R6dggTkMBHYoFmssIyICvuG9Qy9PYB
      * 请在 application.yml 中配置，切勿硬编码
      */
     private String accessToken;

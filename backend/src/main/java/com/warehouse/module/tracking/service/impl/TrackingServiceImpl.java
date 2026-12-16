@@ -7,6 +7,7 @@ import com.warehouse.integration.huomc.HuoMcApiService;
 import com.warehouse.integration.huomc.HuoMcOrderResponse;
 import com.warehouse.module.order.entity.PackOrder;
 import com.warehouse.module.order.mapper.PackOrderMapper;
+import com.warehouse.module.order.mapper.PackOrderBoxMapper;
 import com.warehouse.module.shipment.entity.Shipment;
 import com.warehouse.module.shipment.mapper.ShipmentMapper;
 import com.warehouse.module.tracking.entity.ShipmentTrack;
@@ -17,7 +18,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -34,7 +36,9 @@ public class TrackingServiceImpl implements TrackingService {
     private final ShipmentTrackMapper trackMapper;
     private final ShipmentMapper shipmentMapper;
     private final PackOrderMapper orderMapper;
+    private final PackOrderBoxMapper orderBoxMapper;
     private final HuoMcApiService huoMcApiService;
+    private final PlatformTransactionManager transactionManager;
 
     private static final DateTimeFormatter TRACK_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -47,15 +51,32 @@ public class TrackingServiceImpl implements TrackingService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public TrackingVO syncByOrderId(Long orderId) {
         Shipment shipment = getShipmentByOrderId(orderId);
         if (shipment.getShipperHawbCode() == null || shipment.getShipperHawbCode().isBlank()) {
             throw new BusinessException("该订单未绑定货满舱客户参考号，无法同步轨迹");
         }
         doSync(orderId, shipment);
-        List<ShipmentTrack> tracks = loadTracks(orderId);
-        return buildVO(orderId, shipment, tracks);
+        return buildVO(orderId, getShipmentByOrderId(orderId), loadTracks(orderId));
+    }
+
+    @Override
+    public TrackingVO queryForUser(Long orderId, Long userId) {
+        requireOrderOwner(orderId, userId);
+        return queryByOrderId(orderId);
+    }
+
+    @Override
+    public TrackingVO syncForUser(Long orderId, Long userId) {
+        requireOrderOwner(orderId, userId);
+        return syncByOrderId(orderId);
+    }
+
+    private void requireOrderOwner(Long orderId, Long userId) {
+        PackOrder order = orderMapper.selectById(orderId);
+        if (order == null || !userId.equals(order.getUserId())) {
+            throw new BusinessException("订单不存在或不属于当前账户");
+        }
     }
 
     @Override
@@ -63,7 +84,7 @@ public class TrackingServiceImpl implements TrackingService {
         List<PackOrder> orders = orderMapper.selectList(
                 new LambdaQueryWrapper<PackOrder>()
                         .eq(PackOrder::getUserId, userId)
-                        .eq(PackOrder::getStatus, PackOrder.Status.SHIPPED)
+                        .in(PackOrder::getStatus, PackOrder.Status.SHIPPED, PackOrder.Status.COMPLETED)
                         .orderByDesc(PackOrder::getCreatedAt)
         );
         if (orders.isEmpty()) return Collections.emptyList();
@@ -71,9 +92,7 @@ public class TrackingServiceImpl implements TrackingService {
         List<TrackingVO> result = new ArrayList<>();
         for (PackOrder order : orders) {
             try {
-                Shipment shipment = shipmentMapper.selectOne(
-                        new LambdaQueryWrapper<Shipment>().eq(Shipment::getOrderId, order.getId())
-                );
+                Shipment shipment = shipmentMapper.findLatestByOrderId(order.getId());
                 if (shipment == null) continue;
                 List<ShipmentTrack> tracks = loadTracks(order.getId());
                 // 只返回最新一条轨迹作为摘要
@@ -99,6 +118,7 @@ public class TrackingServiceImpl implements TrackingService {
     public void batchSync() {
         List<Shipment> pendingShipments = shipmentMapper.selectList(
                 new LambdaQueryWrapper<Shipment>()
+                        .ne(Shipment::getStatus, Shipment.PREPARED)
                         .isNotNull(Shipment::getShipperHawbCode)
                         .ne(Shipment::getShipperHawbCode, "")
         );
@@ -120,23 +140,22 @@ public class TrackingServiceImpl implements TrackingService {
     // ===================== 私有方法 =====================
 
     private void doSync(Long orderId, Shipment shipment) {
+        LocalDateTime requestedAt = LocalDateTime.now();
         List<HuoMcOrderResponse.TrackingData> trackDataList =
                 huoMcApiService.queryTracking(List.of(shipment.getShipperHawbCode()));
 
         if (trackDataList == null || trackDataList.isEmpty()) return;
 
-        HuoMcOrderResponse.TrackingData data = trackDataList.get(0);
-        if (data.getTrackList() == null || data.getTrackList().isEmpty()) return;
-
-        // 删除旧轨迹，写入最新（货满舱返回全量轨迹列表，直接覆盖）
-        trackMapper.delete(
-                new LambdaQueryWrapper<ShipmentTrack>().eq(ShipmentTrack::getOrderId, orderId)
-        );
+        HuoMcOrderResponse.TrackingData data = trackDataList.stream()
+                .filter(item -> item != null && shipment.getShipperHawbCode().equals(item.getShipperHawbCode()))
+                .findFirst().orElse(null);
+        if (data == null || data.getTrackList() == null || data.getTrackList().isEmpty()) return;
+        LocalDateTime syncedAt = LocalDateTime.now();
 
         PackOrder order = orderMapper.selectById(orderId);
         String orderNo = order != null ? order.getOrderNo() : null;
 
-        List<ShipmentTrack> newTracks = data.getTrackList().stream().map(event -> {
+        List<ShipmentTrack> newTracks = data.getTrackList().stream().filter(java.util.Objects::nonNull).map(event -> {
             ShipmentTrack track = new ShipmentTrack();
             track.setOrderId(orderId);
             track.setOrderNo(orderNo);
@@ -145,32 +164,34 @@ public class TrackingServiceImpl implements TrackingService {
             track.setTrackContent(event.getTrackContent());
             track.setTrackStatus(event.getTrackStatus());
             track.setTrackStatusCode(event.getTrackStatusCode());
-            track.setSyncedAt(LocalDateTime.now());
+            track.setSyncedAt(syncedAt);
             if (event.getTrackTime() != null && !event.getTrackTime().isBlank()) {
                 try {
                     track.setTrackTime(LocalDateTime.parse(event.getTrackTime(), TRACK_TIME_FMT));
-                } catch (Exception ignored) {
-                    track.setTrackTime(LocalDateTime.now());
+                } catch (java.time.format.DateTimeParseException ignored) {
+                    // Keep the event without inventing a time the carrier did not report.
                 }
             }
             return track;
         }).collect(Collectors.toList());
 
-        newTracks.forEach(trackMapper::insert);
+        if (newTracks.isEmpty()) return;
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Shipment current = shipmentMapper.lockLatestByOrderId(orderId);
+            if (current == null || !shipment.getId().equals(current.getId())
+                    || current.getTrackSyncedAt() != null && current.getTrackSyncedAt().isAfter(requestedAt)) return;
+            trackMapper.delete(new LambdaQueryWrapper<ShipmentTrack>().eq(ShipmentTrack::getOrderId, orderId));
+            newTracks.forEach(trackMapper::insert);
+            shipmentMapper.update(null, new LambdaUpdateWrapper<Shipment>()
+                    .eq(Shipment::getId, shipment.getId())
+                    .set(Shipment::getTrackSyncedAt, syncedAt));
+        });
 
-        // 更新发货表的同步时间
-        shipmentMapper.update(null, new LambdaUpdateWrapper<Shipment>()
-                .eq(Shipment::getId, shipment.getId())
-                .set(Shipment::getTrackSyncedAt, LocalDateTime.now())
-        );
-        log.info("订单 {} 轨迹同步成功，共 {} 条", orderId, newTracks.size());
     }
 
     private Shipment getShipmentByOrderId(Long orderId) {
-        Shipment shipment = shipmentMapper.selectOne(
-                new LambdaQueryWrapper<Shipment>().eq(Shipment::getOrderId, orderId)
-        );
-        if (shipment == null) throw new BusinessException("发货记录不存在，订单可能尚未发货");
+        Shipment shipment = shipmentMapper.findLatestByOrderId(orderId);
+        if (shipment == null || Integer.valueOf(Shipment.PREPARED).equals(shipment.getStatus())) throw new BusinessException("订单尚未发货");
         return shipment;
     }
 
@@ -190,6 +211,8 @@ public class TrackingServiceImpl implements TrackingService {
         vo.setOrderNo(order != null ? order.getOrderNo() : null);
         vo.setShipperHawbCode(shipment.getShipperHawbCode());
         vo.setInternationalNo(shipment.getInternationalNo());
+        vo.setShippingBoxes(orderBoxMapper.findTrackingByOrderId(orderId));
+        vo.setCarrier(shipment.getCarrier());
         vo.setTrackSyncedAt(shipment.getTrackSyncedAt());
 
         List<TrackingVO.TrackEventVO> eventVOs = tracks.stream().map(t -> {

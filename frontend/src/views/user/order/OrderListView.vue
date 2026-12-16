@@ -1,238 +1,309 @@
 <template>
-  <div class="w-full px-4">
-    <header class="mb-8">
-      <h2 class="text-3xl font-bold tracking-tight text-on-surface mb-1">我的运单</h2>
-      <p class="text-on-surface-variant">管理您的所有集运包裹与运单</p>
-    </header>
-
-    <!-- Status Tabs -->
-    <div class="flex gap-6 mb-8 border-b border-outline-variant/20 overflow-x-auto whitespace-nowrap">
-      <button
-        v-for="tab in tabs"
-        :key="tab.value"
-        @click="activeTab = tab.value; loadData()"
-        :class="activeTab === tab.value
-          ? 'pb-4 text-sm font-bold text-primary border-b-2 border-primary'
-          : 'pb-4 text-sm font-medium text-on-surface-variant hover:text-on-surface transition-all'"
-      >
-        {{ tab.label }}
-        <span v-if="tab.count" class="ml-1.5 px-1.5 py-0.5 bg-primary/10 text-primary text-xs rounded-full font-bold">{{ tab.count }}</span>
-      </button>
+  <div class="mx-auto max-w-5xl space-y-4 p-4 md:p-6">
+    <header><h2 class="text-2xl font-bold">我的集运订单</h2></header>
+    <div class="flex flex-wrap gap-2">
+      <button v-for="tab in tabs" :key="tab.value" type="button" :aria-pressed="stage === tab.value"
+        :class="['rounded-xl px-3 py-2 text-sm font-medium', stage === tab.value ? 'bg-primary text-white' : 'bg-surface-container']"
+        @click="changeStage(tab.value)">{{ tab.label }}</button>
     </div>
 
-    <!-- Loading skeleton -->
-    <div v-if="loading" class="space-y-4">
-      <div v-for="i in 3" :key="i" class="bg-surface-container-lowest rounded-xl p-6 animate-pulse">
-        <div class="h-4 bg-surface-container-high rounded w-1/3 mb-4"></div>
-        <div class="grid grid-cols-4 gap-4">
-          <div class="h-8 bg-surface-container-high rounded" v-for="j in 4" :key="j"></div>
+    <p v-if="loading" class="card text-center text-sm" role="status">加载订单中…</p>
+    <p v-else-if="failed" class="card text-center text-sm">订单加载失败，请重试。 <button class="text-primary" @click="loadOrders">重试</button></p>
+    <div v-else-if="!orders.length" class="card space-y-3 text-center">
+      <p>{{ stage ? '当前阶段没有订单' : '这里还没有集运订单' }}</p>
+      <button v-if="stage" type="button" class="text-primary" @click="changeStage('')">查看全部订单</button>
+      <RouterLink v-else to="/user/parcels?status=20" class="inline-block text-primary">查看已入库包裹</RouterLink>
+    </div>
+    <article v-for="order in orders" :key="order.id" class="card space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="break-all font-mono font-bold">{{ order.orderNo }}</h3>
+        <span class="badge badge-pending">{{ order.statusDesc || '处理中' }}</span>
+      </div>
+      <p class="text-sm text-on-surface-variant">{{ nextStep(order.status) }}</p>
+      <dl class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <div><dt class="text-outline">入库包裹</dt><dd>{{ order.parcelIds?.length ?? 0 }} 件</dd></div>
+        <div v-if="order.boxCount"><dt class="text-outline">成品箱</dt><dd>{{ order.boxCount }} 箱</dd></div>
+        <div v-if="order.channelName"><dt class="text-outline">运输渠道</dt><dd>{{ order.channelName }}</dd></div>
+        <div v-if="order.payableAmount != null && order.status >= 40 && order.status !== 100">
+          <dt class="text-outline">{{ displayedPaid(order) ? '实收金额' : '应付金额' }}</dt>
+          <dd class="font-bold text-primary">¥{{ money(displayedPaid(order) ? (order.paidAmount ?? 0) : order.payableAmount) }}</dd>
+        </div>
+      </dl>
+      <div v-if="order.receiverAddressLabel" class="rounded-lg bg-surface-container-low p-3 text-sm">
+        <p class="font-medium">收件人 {{ order.receiverName }} {{ order.receiverPhone }}</p>
+        <p class="break-words">{{ order.receiverAddressLabel }}</p>
+      </div>
+      <div class="flex flex-wrap gap-2 border-t border-outline-variant/20 pt-3">
+        <button type="button" class="btn-secondary px-3 py-2 text-sm" @click="openDetails(order)">查看详情</button>
+        <RouterLink v-if="isShipped(order.status)" :to="{ path: '/user/tracking', query: { orderId: order.id } }"
+          class="btn-primary px-3 py-2 text-sm">查看物流</RouterLink>
+        <button v-if="order.status === 40 && wechatEnabled" type="button" class="btn-primary px-3 py-2 text-sm"
+          @click="openPayment(order)">微信付款</button>
+        <span v-if="order.warehouseCancellationRequired && order.status === 60" class="self-center text-sm text-on-surface-variant">
+          如需取消请联系人工客服。
+        </span>
+        <button v-if="[10, 20, 30, 40].includes(order.status) && !order.warehouseCancellationRequired" type="button" class="btn-secondary px-3 py-2 text-sm" 
+          @click="cancellingOrderId = order.id; cancellationOpen = true">取消订单</button>
+      </div>
+    </article>
+    <el-pagination v-if="total > pageSize" v-model:current-page="current" :page-size="pageSize" :total="total"
+      layout="prev, pager, next" @current-change="loadOrders" />
+
+    <el-dialog v-model="detailsOpen" :title="'集运订单 · ' + (details?.orderNo || '')" width="min(640px, 94vw)">
+      <p v-if="detailsLoading" role="status">正在读取订单详情…</p>
+      <p v-else-if="detailsFailed" role="alert">暂时无法加载订单详情。</p>
+      <div v-else-if="details" class="space-y-3">
+        <p>状态 {{ details.statusDesc }}</p>
+        <p v-if="details.receiverAddressLabel" class="break-words">收件地址 {{ details.receiverAddressLabel }}</p>
+        <section v-if="details.parcelTrackingNos?.length">
+          <h4 class="font-semibold">本单合运的国内快递</h4>
+          <p v-for="no in details.parcelTrackingNos" :key="no" class="break-all font-mono">{{ no }}</p>
+        </section>
+        <button v-if="details.status === 40 && wechatEnabled" type="button" class="btn-primary px-3 py-2"
+          @click="detailsOpen = false; openPayment(details)">微信付款</button>
+        <section v-if="details.shippingBoxes?.length" class="space-y-1">
+          <h4 class="font-semibold">成品箱运单号</h4>
+          <p v-for="box in details.shippingBoxes" :key="box.boxNo" class="break-all">{{ box.boxNo }} · {{ box.trackNo }}</p>
+        </section>
+        <p v-else-if="details.internationalNo" class="break-all">国际运单号 {{ details.internationalNo }} {{ details.carrier || '' }}</p>
+      </div>
+    </el-dialog>
+    <el-dialog v-model="paymentOpen" title="微信扫码付款" width="min(420px, 94vw)"
+      :show-close="!paymentBusy" :close-on-click-modal="!paymentBusy" :close-on-press-escape="!paymentBusy">
+      <div v-if="paymentOrder" class="space-y-3">
+        <p class="font-bold">{{ paymentOrder.orderNo }} · ¥{{ money(paymentOrder.payableAmount ?? 0) }}</p>
+        <p v-if="paymentQr">使用手机微信扫一扫付款。已付款可点击「核实到账」。</p>
+        <img v-if="paymentQr" :src="paymentQr" alt="微信支付二维码" class="mx-auto w-56 h-56" />
+        <p v-if="paymentExpiry" class="text-sm text-outline">有效期至 {{ paymentExpiry.replace('T', ' ') }}</p>
+        <p v-if="paymentMessage" role="status" class="text-sm">{{ paymentMessage }}</p>
+        <div class="flex flex-wrap gap-2">
+          <button v-if="!paymentQr" type="button" class="btn-primary px-3 py-2" :disabled="paymentBusy" @click="getPaymentCode">获取付款码</button>
+          <button type="button" class="btn-secondary px-3 py-2" :disabled="paymentBusy" @click="refreshPayment">核实到账</button>
+          <button type="button" class="btn-secondary px-3 py-2" :disabled="paymentBusy" @click="closePayment">关闭微信付款</button>
         </div>
       </div>
-    </div>
-
-    <!-- Order Cards -->
-    <div v-else class="space-y-4">
-      <div
-        v-for="order in tableData"
-        :key="order.id"
-        class="bg-surface-container-lowest rounded-xl p-6 transition-all duration-300 hover:shadow-xl hover:shadow-slate-200/50 border border-transparent hover:border-outline-variant/30"
-      >
-        <div class="flex justify-between items-start mb-6">
-          <div class="flex items-center gap-4">
-            <div :class="['w-12 h-12 rounded-xl flex items-center justify-center', statusIconBg(order.status)]">
-              <span class="material-symbols-outlined" :class="statusIconColor(order.status)">{{ statusIcon(order.status) }}</span>
-            </div>
-            <div>
-              <h4 class="font-bold text-on-surface">{{ order.orderNo }}</h4>
-              <p class="text-xs text-on-surface-variant mt-0.5">创建时间：{{ formatDate(order.createdAt) }}</p>
-            </div>
-          </div>
-          <span :class="['px-3 py-1 rounded-full text-xs font-bold', statusBadge(order.status)]">
-            {{ order.statusDesc || statusLabel(order.status) }}
-          </span>
-        </div>
-
-        <div class="grid grid-cols-4 gap-6 mb-6">
-          <div>
-            <p class="text-[10px] uppercase tracking-wider text-on-surface-variant font-bold mb-1">渠道名称</p>
-            <p class="text-sm font-semibold text-on-surface">{{ order.channelName || '—' }}</p>
-          </div>
-          <div>
-            <p class="text-[10px] uppercase tracking-wider text-on-surface-variant font-bold mb-1">计费重量</p>
-            <p class="text-sm font-semibold text-on-surface">{{ order.billingWeight ? order.billingWeight + ' KG' : '—' }}</p>
-          </div>
-          <div>
-            <p class="text-[10px] uppercase tracking-wider text-on-surface-variant font-bold mb-1">包裹数量</p>
-            <p class="text-sm font-semibold text-on-surface">{{ order.parcelIds?.length || order.parcelCount || 0 }} 件</p>
-          </div>
-          <div>
-            <p class="text-[10px] uppercase tracking-wider text-on-surface-variant font-bold mb-1">总金额</p>
-            <p :class="['text-lg font-black', order.totalAmount ? 'text-primary' : 'text-on-surface']">
-              {{ order.totalAmount ? '¥' + order.totalAmount : '—' }}
-            </p>
-          </div>
-        </div>
-
-        <div class="flex justify-between items-center pt-4 border-t border-outline-variant/10">
-          <button @click="viewTracking(order)" class="text-sm font-bold text-on-surface-variant hover:text-primary transition-colors flex items-center gap-1">
-            <span class="material-symbols-outlined text-base">location_on</span> 物流轨迹
-          </button>
-          <div class="flex gap-3">
-            <button
-              v-if="order.status === 40"
-              @click="handleCancel(order)"
-              class="px-5 py-2 text-sm font-bold text-on-surface hover:bg-surface-container-high rounded-xl transition-all"
-            >取消订单</button>
-            <button
-              v-if="order.status === 40"
-              @click="handlePay(order)"
-              :disabled="payingId === order.id"
-              class="px-6 py-2 text-sm font-bold bg-primary text-white rounded-xl shadow-lg shadow-primary/20 hover:shadow-primary/40 active:scale-95 transition-all disabled:opacity-60"
-            >立即支付</button>
-            <button
-              v-if="order.status !== 40"
-              @click="viewDetail(order)"
-              class="px-6 py-2 text-sm font-bold bg-surface-container-high text-on-surface rounded-xl transition-all hover:bg-surface-container-highest"
-            >查看详情</button>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="!loading && tableData.length === 0" class="text-center py-20">
-        <div class="w-20 h-20 bg-surface-container-high rounded-full flex items-center justify-center mx-auto mb-4">
-          <span class="material-symbols-outlined text-3xl text-on-surface-variant">inventory_2</span>
-        </div>
-        <p class="text-on-surface-variant font-medium">暂无运单记录</p>
-        <router-link to="/user/parcels" class="mt-4 inline-block px-6 py-2.5 bg-primary text-white text-sm font-bold rounded-xl hover:bg-primary-container transition-all">
-          立即预报包裹
-        </router-link>
-      </div>
-    </div>
-
-    <!-- Pagination -->
-    <div v-if="total > size" class="flex justify-center mt-8 gap-2">
-      <button @click="current--; loadData()" :disabled="current <= 1"
-        class="px-4 py-2 bg-surface-container-lowest rounded-xl text-sm font-medium text-on-surface-variant hover:bg-surface-container-low disabled:opacity-40 transition-all">
-        上一页
-      </button>
-      <span class="px-4 py-2 text-sm text-on-surface-variant">第 {{ current }} 页，共 {{ Math.ceil(total / size) }} 页</span>
-      <button @click="current++; loadData()" :disabled="current >= Math.ceil(total / size)"
-        class="px-4 py-2 bg-surface-container-lowest rounded-xl text-sm font-medium text-on-surface-variant hover:bg-surface-container-low disabled:opacity-40 transition-all">
-        下一页
-      </button>
-    </div>
+    </el-dialog>
+    <CancelParcelDialog v-model="cancellationOpen" :order-id="cancellingOrderId" @done="onCancelled" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import QRCode from 'qrcode'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import request from '@/api/request'
+import CancelParcelDialog from '@/components/returns/CancelParcelDialog.vue'
+import { ElMessage } from 'element-plus'
+import { orderApi } from '@/api/order'
 
-const router = useRouter()
+interface Order {
+  id: number
+  orderNo: string
+  status: number
+  statusDesc?: string
+  parcelIds?: number[]
+  parcelTrackingNos?: string[]
+  boxCount?: number
+  payableAmount?: number
+  warehouseCancellationRequired?: boolean
+  paidAmount?: number
+  channelName?: string
+  receiverAddressLabel?: string
+  receiverName?: string
+  receiverPhone?: string
+  internationalNo?: string
+  shippingBoxes?: { boxNo: string; trackNo: string }[]
+  carrier?: string
+}
+
 const route = useRoute()
-const loading = ref(false)
-const tableData = ref<any[]>([])
-const total = ref(0)
-const current = ref(1)
-const size = ref(10)
-const activeTab = ref<number | undefined>()
-const payingId = ref<number | null>(null)
-
+const router = useRouter()
 const tabs = [
-  { label: '全部', value: undefined, count: 0 },
-  { label: '待拣货', value: 10, count: 0 },
-  { label: '待打包', value: 20, count: 0 },
-  { label: '待报价', value: 30, count: 0 },
-  { label: '待支付', value: 40, count: 0 },
-  { label: '待发货', value: 60, count: 0 },
-  { label: '已发货', value: 70, count: 0 },
-  { label: '已完成', value: 80, count: 0 },
-  { label: '已取消', value: 100, count: 0 },
+  { label: '全部', value: '' },
+  { label: '仓库处理中', value: 'warehouse' },
+  { label: '付款处理', value: 'payment' },
+  { label: '待发货', value: 'shipping' },
+  { label: '运输中', value: 'transit' },
+  { label: '历史订单', value: 'closed' },
 ]
+const legacyStages: Record<string, string> = {
+  '10': 'warehouse', '20': 'warehouse', '30': 'warehouse', '40': 'payment', '50': 'payment',
+  '60': 'shipping', '70': 'transit', '80': 'closed', '90': 'closed', '100': 'closed', '110': 'closed', '120': 'closed',
+}
+const stage = ref('')
+const pageSize = 10
+const current = ref(1)
+const total = ref(0)
+const orders = ref<Order[]>([])
+const loading = ref(false)
+const failed = ref(false)
+const cancellationOpen = ref(false)
+const cancellingOrderId = ref<number>()
+const detailsOpen = ref(false)
+const detailsLoading = ref(false)
+const detailsFailed = ref(false)
+const details = ref<Order>()
+const wechatEnabled = ref(false)
+const paymentOpen = ref(false)
+const paymentBusy = ref(false)
+const paymentOrder = ref<Order>()
+const paymentQr = ref('')
+const paymentExpiry = ref('')
+const paymentMessage = ref('')
 
-async function loadData() {
-  loading.value = true
+onMounted(async () => {
   try {
-    const res: any = await request.get('/user/order/list', {
-      params: { current: current.value, size: size.value, status: activeTab.value }
-    })
-    tableData.value = res.data?.records || res.data || []
-    total.value = res.data?.total || tableData.value.length
-  } finally {
-    loading.value = false
+    wechatEnabled.value = Boolean((await orderApi.wechatPayEnabled()).data)
+  } catch {
+    // Keep checkout unavailable until server capabilities can be verified.
   }
-}
-
-async function handlePay(order: any) {
-  payingId.value = order.id
-  try {
-    await request.post(`/user/order/${order.id}/pay`)
-    ElMessage.success('支付成功')
-    loadData()
-  } finally {
-    payingId.value = null
-  }
-}
-
-async function handleCancel(order: any) {
-  await ElMessageBox.confirm('确认取消该订单？包裹将恢复为已入库状态。', '确认取消', { type: 'warning' })
-  await request.post(`/user/order/${order.id}/cancel`)
-  ElMessage.success('订单已取消')
-  loadData()
-}
-
-function viewTracking(order: any) {
-  router.push(`/user/tracking?orderId=${order.id}`)
-}
-
-function viewDetail(_order: any) {
-  ElMessage.info('详情功能开发中')
-}
-
-function statusLabel(status: number) {
-  const map: Record<number, string> = { 10: '待拣货', 20: '待打包', 30: '待报价', 40: '待支付', 60: '待发货', 70: '已发货', 80: '已完成', 100: '已取消' }
-  return map[status] || '未知'
-}
-
-function statusIcon(status: number) {
-  const map: Record<number, string> = { 10: 'conveyor_belt', 20: 'inventory_2', 30: 'calculate', 40: 'payments', 60: 'outbound', 70: 'local_shipping', 80: 'check_circle', 100: 'cancel' }
-  return map[status] || 'help'
-}
-
-function statusIconBg(status: number) {
-  const map: Record<number, string> = { 10: 'bg-secondary-fixed', 20: 'bg-secondary-fixed', 30: 'bg-tertiary-fixed', 40: 'bg-error-container', 60: 'bg-tertiary-fixed', 70: 'bg-tertiary-fixed', 80: 'bg-green-100', 100: 'bg-surface-container-high' }
-  return map[status] || 'bg-surface-container-high'
-}
-
-function statusIconColor(status: number) {
-  const map: Record<number, string> = { 10: 'text-secondary', 20: 'text-secondary', 30: 'text-tertiary', 40: 'text-error', 60: 'text-tertiary', 70: 'text-tertiary', 80: 'text-green-600', 100: 'text-outline' }
-  return map[status] || 'text-outline'
-}
-
-function statusBadge(status: number) {
-  const map: Record<number, string> = {
-    10: 'bg-secondary-container text-on-secondary-container',
-    20: 'bg-secondary-container text-on-secondary-container',
-    30: 'bg-tertiary-fixed text-tertiary',
-    40: 'bg-error-container text-on-error-container',
-    60: 'bg-tertiary-fixed text-tertiary',
-    70: 'bg-tertiary-container text-white',
-    80: 'bg-green-100 text-green-700',
-    100: 'bg-surface-container-high text-on-surface-variant'
-  }
-  return map[status] || 'bg-surface-container text-on-surface-variant'
-}
-
-function formatDate(d: string) {
-  return d ? new Date(d).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'
-}
-
-onMounted(() => {
-  if (route.query.status) {
-    activeTab.value = Number(route.query.status)
-  }
-  loadData()
 })
+
+
+
+async function openPayment(order: Order) {
+  paymentOrder.value = order
+  paymentOpen.value = true
+  paymentQr.value = ''
+  paymentExpiry.value = ''
+  paymentMessage.value = ''
+  await getPaymentCode()
+}
+
+async function getPaymentCode() {
+  const order = paymentOrder.value
+  if (!order || paymentBusy.value) return
+  paymentBusy.value = true
+  paymentMessage.value = ''
+  try {
+    let { data } = await orderApi.pay(order.id)
+    if (!data.paid && !data.codeUrl) ({ data } = await orderApi.pay(order.id))
+    if (data.paid) return await finishPayment()
+    if (data.codeUrl) {
+      paymentQr.value = await QRCode.toDataURL(data.codeUrl, { width: 240, margin: 2 })
+      paymentExpiry.value = data.expiresAt
+    }
+  } finally {
+    paymentBusy.value = false
+  }
+}
+
+async function refreshPayment() {
+  const order = paymentOrder.value
+  if (!order || paymentBusy.value) return
+  paymentBusy.value = true
+  try {
+    if ((await orderApi.refreshPayment(order.id)).data) await finishPayment()
+    else paymentMessage.value = '暂未确认到账，请稍后再查'
+  } finally {
+    paymentBusy.value = false
+  }
+}
+
+async function closePayment() {
+  const order = paymentOrder.value
+  if (!order || paymentBusy.value) return
+  paymentBusy.value = true
+  try {
+    if ((await orderApi.closePayment(order.id)).data) await finishPayment()
+    else {
+      paymentQr.value = ''
+      paymentExpiry.value = ''
+      paymentMessage.value = '微信付款已关闭'
+    }
+  } finally {
+    paymentBusy.value = false
+  }
+}
+
+async function finishPayment() {
+  paymentOpen.value = false
+  ElMessage.success('已确认到账，订单进入待发货')
+  await loadOrders()
+}
+
+let listRequest = 0
+let detailRequest = 0
+
+watch(() => route.query.orderId, orderId => {
+  const id = typeof orderId === 'string' && /^[1-9]\d*$/.test(orderId) ? Number(orderId) : NaN
+  if (Number.isSafeInteger(id)) void openDetails({ id, orderNo: '', status: 0 })
+}, { immediate: true })
+
+watch(() => [route.query.stage, route.query.status], ([queryStage, legacyStatus]) => {
+  const requestedStage = typeof queryStage === 'string' ? queryStage : legacyStages[String(legacyStatus)] ?? ''
+  stage.value = tabs.some(tab => tab.value === requestedStage) ? requestedStage : ''
+  current.value = 1
+  loadOrders()
+}, { immediate: true })
+
+function changeStage(value: string) {
+  if (stage.value !== value) router.replace({ path: route.path, query: value ? { stage: value } : {} })
+}
+
+async function loadOrders() {
+  const request = ++listRequest
+  loading.value = true
+  failed.value = false
+  orders.value = []
+  try {
+    const response = await orderApi.list({ stage: stage.value || undefined, current: current.value, size: pageSize })
+    if (request !== listRequest) return
+    orders.value = response.data?.records ?? []
+    total.value = response.data?.total ?? 0
+  } catch {
+    if (request === listRequest) {
+      failed.value = true
+      total.value = 0
+    }
+  } finally {
+    if (request === listRequest) loading.value = false
+  }
+}
+
+async function openDetails(order: Order) {
+  const request = ++detailRequest
+  details.value = order
+  detailsOpen.value = true
+  detailsLoading.value = true
+  detailsFailed.value = false
+  try {
+    const response = await orderApi.detail(order.id)
+    if (request === detailRequest) details.value = response.data
+  } catch {
+    if (request === detailRequest) detailsFailed.value = true
+  } finally {
+    if (request === detailRequest) detailsLoading.value = false
+  }
+}
+
+async function onCancelled() {
+  ElMessage.success('已取消集运申请，请在包裹页查看后续处理进度')
+  current.value = 1
+  await loadOrders()
+}
+
+function isShipped(status: number) {
+  return status === 70 || status === 80
+}
+
+function nextStep(status: number) {
+  return ({
+    10: '仓库将按本单拣取已选包裹。',
+    20: '仓库正在合包，并会记录封箱实重。',
+    30: '包裹已打包，等待仓库核价。',
+    40: wechatEnabled.value ? '报价已出，可以微信付款。' : '报价已出，请联系仓库确认付款方式。',
+    50: '等待仓库核实实际到账。',
+    60: '仓库已确认收款，等待发货。',
+    70: '已发货，可查询国际运单号和运输进度。',
+    80: '本单已完成，可查看历史物流。',
+  } as Record<number, string>)[status] ?? ''
+}
+
+function displayedPaid(order: Order) {
+  return order.status >= 60 && order.paidAmount != null
+}
+
+function money(value: number) {
+  return Number(value).toFixed(2)
+}
 </script>

@@ -27,7 +27,7 @@ public class AbnormalController {
     @Operation(summary = "创建异常件工单（管理员）",
                description = "扫码入库时发现问题件，创建工单并通知用户")
     @PostMapping("/admin/abnormal/create")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<AbnormalTicketVO> create(@Valid @RequestBody CreateAbnormalDTO dto) {
         Long operatorId = SecurityUtil.getCurrentUserId();
         return Result.success(abnormalService.create(dto, operatorId));
@@ -36,7 +36,7 @@ public class AbnormalController {
     @Operation(summary = "处理异常件工单（管理员）",
                description = "根据客户确认的处置方式（重发/放弃/退件）完成工单")
     @PostMapping("/admin/abnormal/resolve")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<Void> resolve(@Valid @RequestBody ResolveAbnormalDTO dto) {
         Long operatorId = SecurityUtil.getCurrentUserId();
         abnormalService.resolve(dto, operatorId);
@@ -45,7 +45,7 @@ public class AbnormalController {
 
     @Operation(summary = "异常件工单列表（管理员）")
     @GetMapping("/admin/abnormal/list")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<IPage<AbnormalTicketVO>> adminList(
             @Parameter(description = "页码") @RequestParam(defaultValue = "1") Integer current,
             @Parameter(description = "每页大小") @RequestParam(defaultValue = "20") Integer size,
@@ -58,7 +58,7 @@ public class AbnormalController {
 
     @Operation(summary = "异常件工单详情（管理员）")
     @GetMapping("/admin/abnormal/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('MODULE_SHIPPING')")
     public Result<AbnormalTicketVO> adminDetail(@PathVariable Long id) {
         return Result.success(abnormalService.detail(id));
     }

@@ -8,6 +8,7 @@ import java.util.List;
 
 @Data
 public class AdminOrderListVO {
+    private boolean bookingPending;
     private Long id;
     private String orderNo;
     private String sourceType;
@@ -30,7 +31,17 @@ public class AdminOrderListVO {
     private String channelName;
     private String channelCode;
     private Integer packageCount;
+    private int pickedCount;
     private Integer boxCount;
+    private List<String> boxNos;
+    private List<ShippingBox> shippingBoxes;
+    private String providerType;
+    private boolean shippingPrepared;
+    private String providerWaybillNo;
+    private String channelWaybillNo;
+    private String huomcWaybillNo;
+
+    public record ShippingBox(String boxNo, String trackNo, String labelUrl, boolean dispatched) {}
     private String billingMethod;
     private String pricingMethod;
     private String settlementMethod;
@@ -51,22 +62,14 @@ public class AdminOrderListVO {
     private String mediaRequirement;
     private String status;
     private String nextStep;
-    private List<PackageSummary> packages;
     private LocalDateTime createdAt;
     private LocalDateTime pickTime;
     private LocalDateTime packTime;
     private LocalDateTime quoteTime;
     private LocalDateTime payTime;
     private LocalDateTime shipTime;
+    private String internationalNo;
+    private String carrier;
+    private String labelUrl;
     private LocalDateTime receiveTime;
-
-    @Data
-    public static class PackageSummary {
-        private Long parcelId;
-        private String trackingNo;
-        private String goodsName;
-        private Object weight;
-        private String shelfNo;
-        private Integer pickStatus;
-    }
 }

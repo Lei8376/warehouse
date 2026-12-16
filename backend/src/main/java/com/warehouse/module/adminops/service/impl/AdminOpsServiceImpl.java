@@ -1,6 +1,16 @@
 package com.warehouse.module.adminops.service.impl;
 
+import com.warehouse.module.adminops.dto.StockScope;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.warehouse.integration.huomc.HuoMcShipmentDetails;
+import com.warehouse.module.order.dto.CustomerShippingDeclaration;
+import com.warehouse.integration.provider.HuoMcLogisticsProvider;
+import jakarta.validation.Validator;
 import cn.hutool.json.JSONUtil;
+import com.warehouse.module.abnormal.entity.AbnormalTicket;
+import com.warehouse.module.abnormal.dto.CreateAbnormalDTO;
+import com.warehouse.module.abnormal.service.AbnormalService;
+import com.warehouse.module.abnormal.mapper.AbnormalTicketMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -8,7 +18,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.warehouse.common.BusinessException;
 import com.warehouse.common.ErrorCode;
 import com.warehouse.module.adminops.dto.AdminCreatePackageRequest;
-import com.warehouse.module.adminops.dto.AdminCreatePackOrderRequest;
 import com.warehouse.module.adminops.dto.BulkWaybillActionRequest;
 import com.warehouse.module.adminops.dto.InboundPackageRequest;
 import com.warehouse.module.adminops.dto.ManualPickOrderCreateRequest;
@@ -20,12 +29,19 @@ import com.warehouse.module.adminops.dto.OrderPickDeleteRequest;
 import com.warehouse.module.adminops.dto.OrderPickScanRequest;
 import com.warehouse.module.adminops.dto.OrderPickUpdateRequest;
 import com.warehouse.module.adminops.dto.OrderQuoteConfirmRequest;
+import com.warehouse.module.adminops.dto.OrderPaymentReceiptRequest;
 import com.warehouse.module.adminops.dto.OutboundRequest;
 import com.warehouse.module.adminops.dto.PackageOutboundModifyRequest;
 import com.warehouse.module.adminops.dto.PackageBatchDeleteRequest;
-import com.warehouse.module.adminops.dto.PackageReturnRequest;
 import com.warehouse.module.adminops.dto.PackageSignRequest;
 import com.warehouse.module.adminops.dto.PackageTransferRequest;
+import com.warehouse.module.address.entity.ReceiverAddress;
+import com.warehouse.module.address.service.AddressService;
+import com.warehouse.module.order.dto.CreateOrderDTO;
+import com.warehouse.module.order.service.OrderService;
+import com.warehouse.module.adminops.dto.StockActionRequest;
+import com.warehouse.module.adminops.dto.StockPickRequest;
+import com.warehouse.module.order.vo.OrderVO;
 import com.warehouse.module.adminops.dto.WarehouseConfigSaveRequest;
 import com.warehouse.module.adminops.entity.OperationLog;
 import com.warehouse.module.adminops.entity.BoxSpec;
@@ -40,19 +56,19 @@ import com.warehouse.module.adminops.mapper.RoutePriceRangeMapper;
 import com.warehouse.module.adminops.mapper.PackServiceFeeMapper;
 import com.warehouse.module.adminops.mapper.InsuranceConfigMapper;
 import com.warehouse.module.adminops.mapper.WarehouseConfigMapper;
+import com.warehouse.module.adminops.mapper.WarehouseMapper;
+import com.warehouse.module.adminops.entity.Warehouse;
 import com.warehouse.module.adminops.service.AdminOpsService;
+import com.warehouse.module.adminops.service.WarehouseWorkflow;
 import com.warehouse.module.adminops.vo.AdminOrderListVO;
-import com.warehouse.module.adminops.vo.AdminPackOrderCreateResultVO;
 import com.warehouse.module.adminops.vo.AdminPackageVO;
 import com.warehouse.module.adminops.vo.AdminWaybillVO;
-import com.warehouse.module.adminops.vo.InStockUserVO;
 import com.warehouse.module.adminops.vo.OrderPackDetailVO;
 import com.warehouse.module.adminops.vo.OrderPickDetailVO;
 import com.warehouse.module.adminops.vo.OrderQuoteDetailVO;
+import com.warehouse.module.adminops.vo.StockRemovalRecord;
 import com.warehouse.module.agent.entity.UserAgentBind;
 import com.warehouse.module.agent.mapper.UserAgentBindMapper;
-import com.warehouse.module.address.entity.ReceiverAddress;
-import com.warehouse.module.address.mapper.ReceiverAddressMapper;
 import com.warehouse.module.channel.entity.LogisticsChannel;
 import com.warehouse.module.channel.mapper.LogisticsChannelMapper;
 import com.warehouse.module.order.entity.PackOrder;
@@ -72,6 +88,8 @@ import com.warehouse.module.order.mapper.PackageLogEntryMapper;
 import com.warehouse.module.parcel.entity.Parcel;
 import com.warehouse.module.parcel.mapper.ParcelMapper;
 import com.warehouse.module.shipment.entity.Shipment;
+import com.warehouse.module.payment.WechatPaymentService;
+import com.warehouse.module.notice.QuoteNoticeService;
 import com.warehouse.module.shipment.mapper.ShipmentMapper;
 import com.warehouse.module.tracking.entity.ShipmentTrack;
 import com.warehouse.module.tracking.mapper.ShipmentTrackMapper;
@@ -93,16 +111,26 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
 public class AdminOpsServiceImpl implements AdminOpsService {
 
+    private static final String STOCK_REMOVE = "STOCK_REMOVE";
     private static final DateTimeFormatter DATE_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final ParcelMapper parcelMapper;
-    private final ReceiverAddressMapper receiverAddressMapper;
+    private final AbnormalTicketMapper abnormalTicketMapper;
+    private final AbnormalService abnormalService;
+    private final AddressService addressService;
+    private final OrderService orderService;
+    private final WarehouseWorkflow warehouseWorkflow;
+    private final com.warehouse.module.adminops.service.RouteCatalog routeCatalog;
+    private final com.warehouse.module.adminops.mapper.WarehouseWorkflowMapper workflowSettings;
+    private final ObjectMapper objectMapper;
+    private final Validator validator;
     private final SysUserMapper sysUserMapper;
     private final UserAgentBindMapper userAgentBindMapper;
     private final PackOrderMapper packOrderMapper;
@@ -112,10 +140,14 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     private final OrderPickTaskMapper orderPickTaskMapper;
     private final OrderLogEntryMapper orderLogEntryMapper;
     private final PackageLogEntryMapper packageLogEntryMapper;
+    private final HuoMcLogisticsProvider huoMcProvider;
     private final ShipmentMapper shipmentMapper;
+    private final WechatPaymentService wechatPayments;
+    private final QuoteNoticeService quoteNotices;
     private final ShipmentTrackMapper shipmentTrackMapper;
     private final LogisticsChannelMapper channelMapper;
     private final WarehouseConfigMapper warehouseConfigMapper;
+    private final WarehouseMapper warehouseMapper;
     private final OperationLogMapper operationLogMapper;
     private final BoxSpecMapper boxSpecMapper;
     private final ShippingRouteMapper shippingRouteMapper;
@@ -130,6 +162,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 .eq(status != null, Parcel::getStatus, status)
                 .and(StringUtils.hasText(keyword), q -> q
                         .like(Parcel::getTrackingNo, keyword)
+                        .or().like(Parcel::getRepackNo, keyword)
                         .or().like(Parcel::getSystemNo, keyword)
                         .or().like(Parcel::getCustomerCode, keyword)
                         .or().like(Parcel::getProviderWaybillNo, keyword)
@@ -139,12 +172,13 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
         Page<Parcel> parcelPage = parcelMapper.selectPage(page, wrapper);
         Page<AdminWaybillVO> result = new Page<>(parcelPage.getCurrent(), parcelPage.getSize(), parcelPage.getTotal());
+        fillLegacyIssueDescriptions(parcelPage.getRecords());
         result.setRecords(parcelPage.getRecords().stream().map(this::toWaybillVO).toList());
         return result;
     }
 
     @Override
-    public IPage<AdminPackageVO> pagePackages(Integer current, Integer size, Integer status, boolean outboundOnly, String keyword, String searchType, LocalDate dateFrom, LocalDate dateTo) {
+    public IPage<AdminPackageVO> pagePackages(Integer current, Integer size, Integer status, boolean outboundOnly, String keyword, String searchType, LocalDate dateFrom, LocalDate dateTo, String trackingNo, Long customerId, String customerKeyword, String warehouseCode, String shelfNo, boolean unclaimed, StockScope scope) {
         Page<Parcel> page = new Page<>(current, size);
         LambdaQueryWrapper<Parcel> wrapper = new LambdaQueryWrapper<>();
         if (outboundOnly) {
@@ -155,6 +189,12 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         } else {
             wrapper.eq(status != null, Parcel::getStatus, status);
         }
+        wrapper.and(StringUtils.hasText(trackingNo), q -> q.eq(Parcel::getTrackingNo, trackingNo.strip())
+                .or().eq(Parcel::getRepackNo, trackingNo.strip()));
+        wrapper.eq(customerId != null, Parcel::getUserId, customerId);
+        wrapper.eq(StringUtils.hasText(warehouseCode), Parcel::getWarehouseCode,
+                warehouseCode == null ? null : warehouseCode.strip());
+        applyStockFilters(wrapper, shelfNo, unclaimed, customerKeyword, scope);
         if (StringUtils.hasText(keyword)) {
             String normalizedType = StringUtils.hasText(searchType) ? searchType.trim().toLowerCase() : "";
             List<Long> matchedUserIds = new ArrayList<>();
@@ -171,8 +211,12 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             }
 
             switch (normalizedType) {
+                case "tracking_exact" -> wrapper.and(q -> q.eq(Parcel::getTrackingNo, keyword).or().eq(Parcel::getRepackNo, keyword));
+                case "tracking_prefix" -> wrapper.apply("(tracking_no LIKE CONCAT({0}, '%') ESCAPE '=' OR repack_no LIKE CONCAT({0}, '%') ESCAPE '=')",
+                        keyword.replace("=", "==").replace("%", "=%").replace("_", "=_"));
                 case "tracking" -> wrapper.and(q -> q
                         .like(Parcel::getTrackingNo, keyword)
+                        .or().like(Parcel::getRepackNo, keyword)
                         .or().like(Parcel::getSystemNo, keyword)
                         .or().like(Parcel::getProviderWaybillNo, keyword)
                         .or().like(Parcel::getChannelWaybillNo, keyword));
@@ -191,6 +235,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                     List<Long> finalMatchedUserIds = matchedUserIds;
                     wrapper.and(q -> q
                             .like(Parcel::getTrackingNo, keyword)
+                        .or().like(Parcel::getRepackNo, keyword)
                             .or().like(Parcel::getSystemNo, keyword)
                             .or().like(Parcel::getCustomerCode, keyword)
                             .or().like(Parcel::getGoodsName, keyword)
@@ -206,7 +251,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 if (dateTo != null) wrapper.le(Parcel::getOutboundTime, dateTo.atTime(23, 59, 59));
             } else if (status != null && status == Parcel.Status.IN_STOCK) {
                 if (dateFrom != null) wrapper.ge(Parcel::getInTime, dateFrom.atStartOfDay());
-                if (dateTo != null) wrapper.le(Parcel::getInTime, dateTo.atTime(23, 59, 59));
+                if (dateTo != null) wrapper.lt(Parcel::getInTime, dateTo.plusDays(1).atStartOfDay());
             } else {
                 if (dateFrom != null) wrapper.ge(Parcel::getCreatedAt, dateFrom.atStartOfDay());
                 if (dateTo != null) wrapper.le(Parcel::getCreatedAt, dateTo.atTime(23, 59, 59));
@@ -220,38 +265,261 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     }
 
     @Override
-    public IPage<AdminOrderListVO> pageOrders(Integer current, Integer size, String status, String keyword, Long userId, String customerCode, LocalDate dateFrom, LocalDate dateTo) {
+    public Map<String, Long> workCounts(String warehouseCode) {
+        Map<String, Long> counts = new HashMap<>();
+        counts.put("package-sign", parcelMapper.selectCount(new LambdaQueryWrapper<Parcel>().eq(Parcel::getStatus, Parcel.Status.PENDING_SIGN)));
+        counts.put("package-inbound", parcelMapper.selectCount(new LambdaQueryWrapper<Parcel>().eq(Parcel::getStatus, Parcel.Status.PENDING_IN)));
+        // Packed orders only require action here until quotation. Shipping and receipts have their own queues.
+        counts.put("packing", packOrderMapper.selectCount(new LambdaQueryWrapper<PackOrder>()
+                .eq(PackOrder::getStatus, PackOrder.Status.PENDING_QUOTE)
+                .gt(PackOrder::getBoxCount, 0)));
+        Map.of("order-list", "PICK_PACK_QUEUE", "quote-queue", "PENDING_QUOTE",
+                "payment-queue", "PENDING_CONFIRM", "shipment", "READY_TO_SHIP").forEach((path, queue) ->
+                counts.put(path, packOrderMapper.selectCount(new LambdaQueryWrapper<PackOrder>()
+                        .in(PackOrder::getStatus, resolveOrderStatuses(queue))
+                        .eq("order-list".equals(path) && StringUtils.hasText(warehouseCode), PackOrder::getWarehouseCode, warehouseCode)
+                        .eq("READY_TO_SHIP".equals(queue), PackOrder::getPayStatus, PackOrder.PayStatus.PAID))));
+        return counts;
+    }
+
+    @Override
+    public List<Map<String, Object>> stockCustomers(String prefix, String warehouseCode) {
+        if (!StringUtils.hasText(prefix)) return List.of();
+        String like = prefix.strip().replace("=", "==").replace("%", "=%").replace("_", "=_") + "%";
+        var query = new LambdaQueryWrapper<SysUser>().select(SysUser::getId, SysUser::getUsername,
+                        SysUser::getRealName, SysUser::getCustomerCode)
+                .eq(SysUser::getRole, "USER")
+                .apply("(username LIKE {0} ESCAPE '=' OR real_name LIKE {0} ESCAPE '=' OR customer_code LIKE {0} ESCAPE '=')", like);
+        String exists = "EXISTS (SELECT 1 FROM parcel p WHERE p.user_id=sys_user.id AND p.deleted=0 AND p.status=20";
+        if (StringUtils.hasText(warehouseCode)) query.apply(exists + " AND p.warehouse_code={0})", warehouseCode);
+        else query.apply(exists + ")");
+        return sysUserMapper.selectList(query.orderByAsc(SysUser::getUsername).last("LIMIT 15")).stream()
+                .map(u -> Map.<String, Object>of("id", u.getId(), "name", defaultString(u.getRealName(), u.getUsername()),
+                        "username", u.getUsername(), "code", defaultString(u.getCustomerCode(), ""))).toList();
+    }
+
+    @Override
+    public Map<String, Long> stockCounts(StockScope scope, String warehouseCode, String customerKeyword,
+                                         String shelfNo, LocalDate dateFrom, LocalDate dateTo, String trackingNo) {
+        scope.setIssues(false);
+        var query = new LambdaQueryWrapper<Parcel>().eq(Parcel::getStatus, Parcel.Status.IN_STOCK)
+                .eq(StringUtils.hasText(warehouseCode), Parcel::getWarehouseCode, warehouseCode)
+                .and(StringUtils.hasText(trackingNo), q -> q.eq(Parcel::getTrackingNo, trackingNo).or().eq(Parcel::getRepackNo, trackingNo));
+        applyStockFilters(query, shelfNo, false, customerKeyword, scope);
+        if (dateFrom != null) query.ge(Parcel::getInTime, dateFrom.atStartOfDay());
+        if (dateTo != null) query.lt(Parcel::getInTime, dateTo.plusDays(1).atStartOfDay());
+        return Map.of("all", parcelMapper.selectCount(query),
+                "unclaimed", parcelMapper.selectCount(query.clone().eq(Parcel::getUserId, 0L)),
+                "issues", parcelMapper.selectCount(query.clone().eq(Parcel::getIsAbnormal, 1)));
+    }
+
+    private void applyStockFilters(LambdaQueryWrapper<Parcel> wrapper, String shelfNo, boolean unclaimed,
+                                   String customerKeyword, StockScope scope) {
+        wrapper.eq(scope.isIssues(), Parcel::getIsAbnormal, 1);
+        wrapper.eq(scope.getSelectedCustomer() != null, Parcel::getUserId, scope.getSelectedCustomer());
+        if (scope.isNoZone() || StringUtils.hasText(scope.getZoneCode())) {
+            String slot = "EXISTS (SELECT 1 FROM warehouse_config s WHERE s.warehouse_code COLLATE utf8mb4_unicode_ci=parcel.warehouse_code AND s.full_slot_code COLLATE utf8mb4_unicode_ci=parcel.shelf_no AND ";
+            if (scope.isNoZone()) wrapper.apply(slot + "COALESCE(s.zone_code,'')='')");
+            else wrapper.apply(slot + "s.zone_code={0})", scope.getZoneCode());
+            if (StringUtils.hasText(scope.getPosition())) {
+                if (!scope.getPosition().matches("[0-9-]{1,32}")) throw new BusinessException("库位请输入数字或短横线");
+                wrapper.apply("REPLACE(parcel.shelf_no,'-','') LIKE {0}", "%" + scope.getPosition().replace("-", "") + "%");
+            }
+        }
+        wrapper.eq(StringUtils.hasText(shelfNo), Parcel::getShelfNo, shelfNo == null ? null : shelfNo.strip());
+        wrapper.eq(unclaimed, Parcel::getUserId, 0L);
+        if (StringUtils.hasText(customerKeyword)) {
+            String customer = customerKeyword.strip();
+            String prefix = customer.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%";
+            wrapper.apply("""
+                    EXISTS (SELECT 1 FROM sys_user u WHERE u.id = parcel.user_id AND u.deleted = 0
+                        AND (u.customer_code LIKE {0} ESCAPE '=' OR u.real_name LIKE {0} ESCAPE '='
+                             OR u.username LIKE {0} ESCAPE '='))
+                    """, prefix);
+        }
+    }
+
+    @Override
+    public IPage<StockRemovalRecord> pageStockRemovals(Integer current, Integer size, String trackingNo, String warehouse,
+                                                     String customer, LocalDate dateFrom, LocalDate dateTo) {
+        var query = new LambdaQueryWrapper<PackageLogEntry>()
+                .eq(PackageLogEntry::getOperationType, STOCK_REMOVE)
+                .apply(StringUtils.hasText(warehouse), "JSON_UNQUOTE(JSON_EXTRACT(extra_json, '$.warehouseCode')) = {0}", warehouse)
+                .like(StringUtils.hasText(trackingNo), PackageLogEntry::getTrackingNo,
+                        trackingNo == null ? null : trackingNo.strip())
+                .ge(dateFrom != null, PackageLogEntry::getCreatedAt, dateFrom == null ? null : dateFrom.atStartOfDay())
+                .lt(dateTo != null, PackageLogEntry::getCreatedAt, dateTo == null ? null : dateTo.plusDays(1).atStartOfDay())
+                .orderByDesc(PackageLogEntry::getId);
+        if (StringUtils.hasText(customer)) {
+            String prefix = customer.strip().replace("=", "==").replace("%", "=%").replace("_", "=_") + "%";
+            query.apply("""
+                    (JSON_UNQUOTE(JSON_EXTRACT(extra_json, '$.customerName')) LIKE {0} ESCAPE '='
+                     OR EXISTS (SELECT 1 FROM sys_user u WHERE u.id = COALESCE(
+                            CAST(JSON_UNQUOTE(JSON_EXTRACT(package_logs.extra_json, '$.customerId')) AS UNSIGNED),
+                            (SELECT p.user_id FROM parcel p WHERE p.id = package_logs.parcel_id))
+                         AND u.deleted = 0 AND (u.customer_code LIKE {0} ESCAPE '=' OR u.real_name LIKE {0} ESCAPE '='
+                             OR u.username LIKE {0} ESCAPE '=')))
+                    """, prefix);
+        }
+        return packageLogEntryMapper.selectPage(new Page<>(Math.max(1, current), Math.min(100, Math.max(1, size))), query)
+                .convert(log -> {
+                    var details = JSONUtil.parseObj(log.getExtraJson());
+                    return new StockRemovalRecord(log.getId(), log.getTrackingNo(), details.getStr("customerName"),
+                            details.getStr("reason"), log.getCreatedAt());
+                });
+    }
+
+    @Override
+    public List<ReceiverAddress> stockPickAddresses(Long parcelId) {
+        Parcel parcel = getParcel(parcelId);
+        if (parcel.getUserId() == null || parcel.getUserId() <= 0
+                || !Integer.valueOf(Parcel.Status.IN_STOCK).equals(parcel.getStatus())) {
+            throw new BusinessException("请选择已认领的在库包裹");
+        }
+        return addressService.listByUser(parcel.getUserId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public OrderVO submitStockPick(StockPickRequest request, Long operatorId, String operatorRole) {
+        if ((request.addressId() == null) == (request.newAddress() == null)) {
+            throw new BusinessException("请选择地址簿地址或填写一个新地址");
+        }
+        List<Parcel> parcels = lockBatchPackages(request.parcelIds());
+        if (parcels.stream().anyMatch(parcel -> !request.customerId().equals(parcel.getUserId()))) {
+            throw new BusinessException("请为同一客户的包裹提交拣货申请");
+        }
+        String warehouseCode = parcels.getFirst().getWarehouseCode();
+        if (parcels.stream().anyMatch(parcel -> !java.util.Objects.equals(warehouseCode, parcel.getWarehouseCode()))) {
+            throw new BusinessException("请按仓库分别提交拣货申请");
+        }
+        Long addressId = request.addressId();
+        if (request.newAddress() != null) {
+            request.newAddress().setIsDefault(0);
+            addressId = addressService.add(request.customerId(), request.newAddress()).getId();
+        }
+        CreateOrderDTO orderRequest = new CreateOrderDTO();
+        orderRequest.setParcelIds(request.parcelIds());
+        orderRequest.setAddressId(addressId);
+        orderRequest.setChannelId(request.channelId());
+        orderRequest.setDeclaration(request.declaration());
+        OrderVO order = orderService.createAdminOrder(request.customerId(), warehouseCode, orderRequest);
+        writeLog("ORDER_ADMIN_APPLY", "ORDER", order.getId().toString(), order.getOrderNo(), "后台代客户提交拣货申请",
+                Map.of("parcelIds", request.parcelIds()), operatorId, operatorRole);
+        return order;
+    }
+
+    @Override
+    public AdminPackageVO locatePackage(String trackingNo) {
+        Parcel parcel = getParcelByTrackingNo(trackingNo.strip());
+        fillLegacyIssueDescriptions(List.of(parcel));
+        return toPackageVO(parcel);
+    }
+
+    @Override
+    public List<Map<String, Object>> stockRack(StockScope scope, String warehouseCode, String shelfNo, boolean unclaimed,
+                                               String customerKeyword, LocalDate dateFrom, LocalDate dateTo) {
+        if (!StringUtils.hasText(warehouseCode)) throw new BusinessException("请先选择仓库");
+        java.util.Set<Long> matching = null;
+        if (scope.isIssues() || scope.isNoZone() || StringUtils.hasText(scope.getZoneCode()) || scope.getSelectedCustomer() != null || StringUtils.hasText(shelfNo) || unclaimed || StringUtils.hasText(customerKeyword) || dateFrom != null || dateTo != null) {
+            LambdaQueryWrapper<Parcel> query = new LambdaQueryWrapper<Parcel>()
+                    .select(Parcel::getId).eq(Parcel::getWarehouseCode, warehouseCode)
+                    .eq(Parcel::getStatus, Parcel.Status.IN_STOCK);
+            applyStockFilters(query, shelfNo, unclaimed, customerKeyword, scope);
+            if (dateFrom != null) query.ge(Parcel::getInTime, dateFrom.atStartOfDay());
+            if (dateTo != null) query.lt(Parcel::getInTime, dateTo.plusDays(1).atStartOfDay());
+            matching = parcelMapper.selectList(query).stream().map(Parcel::getId).collect(java.util.stream.Collectors.toSet());
+        }
+        List<Map<String, Object>> slots = listSlotsWithOccupancy(warehouseCode);
+        for (Map<String, Object> slot : slots) {
+            slot.put("matched", matching == null || matching.contains(slot.get("parcelId")));
+        }
+        return slots;
+    }
+
+    private static String orderSearchPrefix(String value) {
+        return value.strip().replace("=", "==").replace("%", "=%").replace("_", "=_") + "%";
+    }
+
+    private void applyPickingLocationFilter(LambdaQueryWrapper<PackOrder> wrapper, String shelfNo,
+                                            String zoneCode, boolean noZone, String position) {
+        boolean scopedToZone = noZone || StringUtils.hasText(zoneCode);
+        if (!scopedToZone && !StringUtils.hasText(shelfNo)) return;
+        String effectiveSlot = "COALESCE(NULLIF(p.shelf_no, ''), i.shelf_no_snapshot)";
+        StringBuilder sql = new StringBuilder("""
+                EXISTS (SELECT 1 FROM pack_order_item i JOIN parcel p ON p.id = i.parcel_id AND p.deleted = 0
+                    WHERE i.order_id = pack_order.id
+                """);
+        List<String> parameters = new ArrayList<>();
+        if (scopedToZone) {
+            sql.append(" AND EXISTS (SELECT 1 FROM warehouse_config s WHERE "
+                    + "s.warehouse_code COLLATE utf8mb4_unicode_ci = p.warehouse_code "
+                    + "AND s.full_slot_code COLLATE utf8mb4_unicode_ci = ").append(effectiveSlot);
+            sql.append(" AND COALESCE(s.zone_code, '') = {0})");
+            parameters.add(noZone ? "" : zoneCode.strip());
+        }
+        if (StringUtils.hasText(shelfNo)) {
+            sql.append(" AND ").append(effectiveSlot).append(" LIKE {").append(parameters.size()).append("} ESCAPE '='");
+            parameters.add(orderSearchPrefix(shelfNo));
+        } else if (StringUtils.hasText(position)) {
+            if (!position.matches("[0-9]+(?:-[0-9]+)*") || position.length() > 32) {
+                throw new BusinessException("请填写库位数字或选择匹配的库位");
+            }
+            sql.append(" AND REPLACE(").append(effectiveSlot).append(", '-', '') LIKE {")
+                    .append(parameters.size()).append("}");
+            parameters.add("%" + position.replace("-", "") + "%");
+        }
+        wrapper.apply(sql.append(")").toString(), parameters.toArray());
+    }
+
+    @Override
+    public IPage<AdminOrderListVO> pageOrders(Integer current, Integer size, String status, String keyword, Long userId, String customerCode, LocalDate dateFrom, LocalDate dateTo,
+            String customerKeyword, String shelfNo, String warehouseCode, String zoneCode, boolean noZone, String position) {
         Page<PackOrder> page = new Page<>(current, size);
         LambdaQueryWrapper<PackOrder> wrapper = new LambdaQueryWrapper<PackOrder>()
                 .orderByDesc(PackOrder::getCreatedAt);
+        wrapper.eq(StringUtils.hasText(warehouseCode), PackOrder::getWarehouseCode,
+                warehouseCode == null ? null : warehouseCode.strip());
+        if (StringUtils.hasText(customerKeyword)) {
+            String prefix = orderSearchPrefix(customerKeyword);
+            wrapper.apply("""
+                    EXISTS (SELECT 1 FROM sys_user u WHERE u.id = pack_order.user_id AND u.deleted = 0
+                        AND (u.customer_code LIKE {0} ESCAPE '=' OR u.real_name LIKE {0} ESCAPE '='
+                             OR u.username LIKE {0} ESCAPE '='))
+                    """, prefix);
+        }
+        applyPickingLocationFilter(wrapper, shelfNo, zoneCode, noZone, position);
         if (userId != null) {
             wrapper.eq(PackOrder::getUserId, userId);
         }
-        List<Long> keywordOrderIds = List.of();
         if (StringUtils.hasText(keyword)) {
-            List<Parcel> matchedParcels = parcelMapper.selectList(new LambdaQueryWrapper<Parcel>()
-                    .like(Parcel::getTrackingNo, keyword)
-                    .eq(Parcel::getDeleted, 0)
-                    .last("LIMIT 50"));
-            if (matchedParcels != null && !matchedParcels.isEmpty()) {
-                keywordOrderIds = matchedParcels.stream()
-                        .map(Parcel::getId)
-                        .map(packOrderItemMapper::findLatestOrderIdByParcelId)
-                        .filter(Objects::nonNull)
-                        .distinct()
-                        .toList();
-            }
-        }
-        if (StringUtils.hasText(keyword)) {
-            List<Long> finalKeywordOrderIds = keywordOrderIds;
-            wrapper.and(w -> w.like(PackOrder::getOrderNo, keyword)
-                    .or().like(PackOrder::getReceiverName, keyword)
-                    .or().like(PackOrder::getReceiverPhone, keyword)
-                    .or().like(PackOrder::getReceiverAddress, keyword)
-                    .or(finalKeywordOrderIds != null && !finalKeywordOrderIds.isEmpty(), x -> x.in(PackOrder::getId, finalKeywordOrderIds)));
+            String term = keyword.strip();
+            wrapper.and(w -> {
+                w.like(PackOrder::getOrderNo, term)
+                        .or().like(PackOrder::getReceiverName, term)
+                        .or().like(PackOrder::getReceiverPhone, term)
+                        .or().like(PackOrder::getReceiverAddress, term)
+                        .or().apply("EXISTS (SELECT 1 FROM pack_order_box b WHERE b.order_id = pack_order.id AND b.box_no = {0})", term);
+                if ("PICK_PACK_QUEUE".equals(status)) {
+                    w.or().apply("""
+                            EXISTS (SELECT 1 FROM pack_order_item i JOIN parcel p ON p.id = i.parcel_id AND p.deleted = 0
+                                WHERE i.order_id = pack_order.id AND (p.tracking_no = {0} OR p.repack_no = {0}))
+                            """, term);
+                }
+            });
         }
         if (StringUtils.hasText(status) && !"ALL".equalsIgnoreCase(status)) {
-            wrapper.in(PackOrder::getStatus, resolveOrderStatuses(status));
+            if ("PAYMENT_HISTORY".equals(status)) {
+                wrapper.likeRight(PackOrder::getPayTransactionId, "RECEIPT-");
+            } else {
+                wrapper.in(PackOrder::getStatus, resolveOrderStatuses(status));
+            }
+            if ("PACKED_ORDERS".equals(status)) {
+                wrapper.gt(PackOrder::getBoxCount, 0);
+            }
+            if ("READY_TO_SHIP".equals(status)) {
+                wrapper.eq(PackOrder::getPayStatus, PackOrder.PayStatus.PAID);
+            }
         }
         if (StringUtils.hasText(customerCode)) {
             SysUser u = sysUserMapper.findByCustomerCode(customerCode);
@@ -269,172 +537,32 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
         Page<PackOrder> orderPage = packOrderMapper.selectPage(page, wrapper);
         Page<AdminOrderListVO> result = new Page<>(orderPage.getCurrent(), orderPage.getSize(), orderPage.getTotal());
-        result.setRecords(orderPage.getRecords().stream().map(this::toOrderVO).toList());
-        return result;
-    }
-
-    @Override
-    public IPage<InStockUserVO> pageInStockUsers(Integer current, Integer size, String keyword, LocalDate dateFrom, LocalDate dateTo) {
-        LambdaQueryWrapper<Parcel> wrapper = new LambdaQueryWrapper<Parcel>()
-                .eq(Parcel::getStatus, Parcel.Status.IN_STOCK)
-                .eq(Parcel::getDeleted, 0)
-                .orderByDesc(Parcel::getInTime);
-        if (dateFrom != null) wrapper.ge(Parcel::getInTime, dateFrom.atStartOfDay());
-        if (dateTo != null) wrapper.le(Parcel::getInTime, dateTo.atTime(23, 59, 59));
-        if (StringUtils.hasText(keyword)) {
-            wrapper.and(w -> w.like(Parcel::getTrackingNo, keyword)
-                    .or().like(Parcel::getGoodsName, keyword)
-                    .or().like(Parcel::getCustomerCode, keyword));
-        }
-
-        List<Parcel> parcels = parcelMapper.selectList(wrapper);
-        Map<Long, InStockUserVO> grouped = new HashMap<>();
-        for (Parcel parcel : parcels) {
-            if (parcel.getUserId() == null) continue;
-            SysUser user = sysUserMapper.selectById(parcel.getUserId());
-            if (StringUtils.hasText(keyword) && user != null) {
-                String userText = defaultString(user.getUsername(), "") + " " + defaultString(user.getRealName(), "") + " " + defaultString(user.getCustomerCode(), "");
-                String parcelText = defaultString(parcel.getTrackingNo(), "") + " " + defaultString(parcel.getGoodsName(), "") + " " + defaultString(parcel.getCustomerCode(), "");
-                if (!userText.toLowerCase().contains(keyword.toLowerCase()) && !parcelText.toLowerCase().contains(keyword.toLowerCase())) {
-                    continue;
+        List<Long> packedOrderIds = orderPage.getRecords().stream()
+                .filter(order -> defaultInt(order.getBoxCount(), 0) > 0)
+                .map(PackOrder::getId).toList();
+        Map<Long, List<PackOrderBox>> boxesByOrder = new HashMap<>();
+        if (!packedOrderIds.isEmpty()) {
+            List<PackOrderBox> packedBoxes = packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>()
+                    .select(PackOrderBox::getOrderId, PackOrderBox::getBoxNo, PackOrderBox::getCarrierTrackNo,
+                            PackOrderBox::getCarrierLabelUrl, PackOrderBox::getDispatchedAt)
+                    .in(PackOrderBox::getOrderId, packedOrderIds)
+                    .orderByAsc(PackOrderBox::getId));
+            for (PackOrderBox box : packedBoxes) {
+                if (StringUtils.hasText(box.getBoxNo())) {
+                    boxesByOrder.computeIfAbsent(box.getOrderId(), key -> new ArrayList<>()).add(box);
                 }
             }
-            InStockUserVO vo = grouped.computeIfAbsent(parcel.getUserId(), id -> {
-                InStockUserVO x = new InStockUserVO();
-                x.setUserId(id);
-                x.setUsername(resolveUserName(user));
-                x.setCustomerCode(resolveCustomerCode(user));
-                x.setPhone(user != null ? user.getPhone() : null);
-                x.setAvailableParcelCount(0);
-                x.setTotalWeight(BigDecimal.ZERO);
-                return x;
-            });
-            vo.setAvailableParcelCount(defaultInt(vo.getAvailableParcelCount(), 0) + 1);
-            vo.setTotalWeight(defaultDecimal(vo.getTotalWeight()).add(defaultDecimal(parcel.getReceiveWeight())));
-            LocalDateTime inTime = parcel.getInTime();
-            if (inTime != null && (vo.getFirstInTime() == null || inTime.isBefore(vo.getFirstInTime()))) vo.setFirstInTime(inTime);
-            if (inTime != null && (vo.getLastInTime() == null || inTime.isAfter(vo.getLastInTime()))) vo.setLastInTime(inTime);
-            vo.setWarehouseSummary(appendUnique(vo.getWarehouseSummary(), parcel.getWarehouseCode()));
-            vo.setShelfSummary(appendUnique(vo.getShelfSummary(), parcel.getShelfNo()));
-            vo.setRemark(appendUnique(vo.getRemark(), parcel.getRemark()));
         }
-
-        List<InStockUserVO> rows = grouped.values().stream()
-                .sorted(Comparator.comparing(InStockUserVO::getLastInTime, Comparator.nullsLast(Comparator.reverseOrder())))
-                .toList();
-        int from = Math.max(0, (current - 1) * size);
-        int to = Math.min(rows.size(), from + size);
-        Page<InStockUserVO> result = new Page<>(current, size, rows.size());
-        result.setRecords(from >= rows.size() ? List.of() : rows.subList(from, to));
-        return result;
-    }
-
-    @Override
-    public List<AdminPackageVO> listUserInStockParcels(Long userId, String keyword, String warehouseCode, LocalDate dateFrom, LocalDate dateTo) {
-        LambdaQueryWrapper<Parcel> wrapper = new LambdaQueryWrapper<Parcel>()
-                .eq(Parcel::getUserId, userId)
-                .eq(Parcel::getStatus, Parcel.Status.IN_STOCK)
-                .eq(Parcel::getDeleted, 0)
-                .orderByDesc(Parcel::getInTime);
-        if (StringUtils.hasText(keyword)) {
-            wrapper.and(w -> w.like(Parcel::getTrackingNo, keyword)
-                    .or().like(Parcel::getGoodsName, keyword)
-                    .or().like(Parcel::getShelfNo, keyword));
-        }
-        if (StringUtils.hasText(warehouseCode)) wrapper.eq(Parcel::getWarehouseCode, warehouseCode);
-        if (dateFrom != null) wrapper.ge(Parcel::getInTime, dateFrom.atStartOfDay());
-        if (dateTo != null) wrapper.le(Parcel::getInTime, dateTo.atTime(23, 59, 59));
-        return parcelMapper.selectList(wrapper).stream().map(this::toPackageVO).toList();
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public AdminPackOrderCreateResultVO createAdminPackOrder(AdminCreatePackOrderRequest request, Long operatorId, String operatorRole) {
-        if (request == null || request.getUserId() == null) throw new BusinessException("请选择用户");
-        if (request.getParcelIds() == null || request.getParcelIds().isEmpty()) throw new BusinessException("请至少选择一个包裹");
-        SysUser user = sysUserMapper.selectById(request.getUserId());
-        if (user == null || defaultInt(user.getDeleted(), 0) == 1) throw new BusinessException("用户不存在");
-
-        List<Parcel> parcels = parcelMapper.selectList(new LambdaQueryWrapper<Parcel>()
-                .in(Parcel::getId, request.getParcelIds())
-                .eq(Parcel::getUserId, request.getUserId())
-                .eq(Parcel::getStatus, Parcel.Status.IN_STOCK)
-                .eq(Parcel::getDeleted, 0));
-        if (parcels.size() != request.getParcelIds().size()) {
-            throw new BusinessException("请选择该用户名下的已入库包裹");
-        }
-
-        PackOrder order = new PackOrder();
-        order.setOrderNo("PK" + DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS").format(LocalDateTime.now()));
-        order.setSourceType(PackOrder.SourceType.ADMIN_APPLY);
-        order.setUserId(request.getUserId());
-        UserAgentBind bind = userAgentBindMapper.findByUserId(request.getUserId());
-        order.setAgentId(bind != null ? bind.getAgentId() : 0L);
-        order.setWarehouseCode(parcels.getFirst().getWarehouseCode());
-        order.setAdminRemark(request.getRemark());
-        order.setPaymentStatus(0);
-        order.setPrintStatus(0);
-        order.setSettlementMethod("PREPAID");
-        order.setPricingMethod("PACKAGE");
-        order.setQuoteAmount(BigDecimal.ZERO);
-        order.setFinalAmount(BigDecimal.ZERO);
-        order.setPackageCount(parcels.size());
-        order.setBoxCount(0);
-        order.setStatus(PackOrder.Status.PENDING_PICK);
-        order.setPayStatus(PackOrder.PayStatus.UNPAID);
-
-        if (request.getAddressId() != null) {
-            ReceiverAddress addr = receiverAddressMapper.selectById(request.getAddressId());
-            if (addr != null && request.getUserId().equals(addr.getUserId()) && defaultInt(addr.getDeleted(), 0) == 0) {
-                order.setReceiverName(addr.getName());
-                order.setReceiverPhone(StringUtils.hasText(addr.getMobile()) ? addr.getMobile() : addr.getPhone());
-                order.setReceiverPostCode(addr.getPostCode());
-                order.setReceiverCountry(addr.getNation());
-                order.setReceiverAddress(addr.getAddress());
-                order.setReceiverPassport(addr.getTaxId());
-            }
-        }
-        packOrderMapper.insert(order);
-
-        for (Parcel parcel : parcels) {
-            PackOrderItem item = new PackOrderItem();
-            item.setOrderId(order.getId());
-            item.setParcelId(parcel.getId());
-            item.setPickStatus(0);
-            item.setPackStatus(0);
-            item.setItemWeight(parcel.getReceiveWeight());
-            item.setShelfNoSnapshot(parcel.getShelfNo());
-            packOrderItemMapper.insert(item);
-            parcel.setStatus(Parcel.Status.PENDING_PICK);
-            parcelMapper.updateById(parcel);
-        }
-
-        writeLog("ADMIN_CREATE_PACK_ORDER", "ORDER", String.valueOf(order.getId()), order.getOrderNo(),
-                "后台代客提交打包申请", request, operatorId, operatorRole);
-
-        AdminPackOrderCreateResultVO result = new AdminPackOrderCreateResultVO();
-        result.setOrderId(order.getId());
-        result.setOrderNo(order.getOrderNo());
-        result.setStatus(buildOrderStatus(order));
-        return result;
-    }
-
-    @Override
-    public List<Map<String, Object>> listUserAddresses(Long userId) {
-        return receiverAddressMapper.findByUserId(userId).stream().map(addr -> {
-            Map<String, Object> row = new HashMap<>();
-            row.put("id", addr.getId());
-            row.put("receiverName", addr.getName());
-            row.put("receiverPhone", StringUtils.hasText(addr.getMobile()) ? addr.getMobile() : addr.getPhone());
-            row.put("receiverNation", addr.getNation());
-            row.put("receiverProvince", addr.getProvince());
-            row.put("receiverCity", addr.getCity());
-            row.put("receiverAddress", addr.getAddress());
-            row.put("receiverPostCode", addr.getPostCode());
-            row.put("receiverPassport", addr.getTaxId());
-            row.put("isDefault", addr.getIsDefault());
+        result.setRecords(orderPage.getRecords().stream().map(order -> {
+            AdminOrderListVO row = toOrderVO(order);
+            List<PackOrderBox> boxes = boxesByOrder.getOrDefault(order.getId(), List.of());
+            row.setBoxNos(boxes.stream().map(PackOrderBox::getBoxNo).toList());
+            row.setShippingBoxes(boxes.stream().map(box -> new AdminOrderListVO.ShippingBox(
+                    box.getBoxNo(), boxes.size() == 1 ? defaultString(box.getCarrierTrackNo(), row.getInternationalNo()) : box.getCarrierTrackNo(),
+                    order.canPrintShipmentLabel() ? box.getCarrierLabelUrl() : null, box.getDispatchedAt() != null)).toList());
             return row;
-        }).toList();
+        }).toList());
+        return result;
     }
 
     @Override
@@ -508,9 +636,21 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     }
 
     @Override
+    public Long findPickOrder(String trackingNo) {
+        Parcel parcel = parcelMapper.findByWorkTrackingNo(trackingNo.strip());
+        if (parcel == null) return null;
+        Long orderId = packOrderItemMapper.findLatestOrderIdByParcelId(parcel.getId());
+        PackOrder order = orderId == null ? null : packOrderMapper.selectById(orderId);
+        return order != null && (order.getStatus() == PackOrder.Status.PENDING_PICK
+                || order.getStatus() == PackOrder.Status.PENDING_PACK) ? orderId : null;
+    }
+
+    @Override
     public OrderPickDetailVO getOrderPickDetail(Long orderId) {
         PackOrder order = getOrder(orderId);
         OrderPickDetailVO vo = new OrderPickDetailVO();
+        vo.setPackPhotoRequired(workflowSettings.packPhotoRequired());
+        vo.setSingleBox(PackOrder.SourceType.ADMIN_BATCH_PICK.equals(order.getSourceType()));
         vo.setOrderId(order.getId());
         vo.setOrderNo(order.getOrderNo());
         vo.setUserId(order.getUserId());
@@ -529,15 +669,42 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void pickScan(Long orderId, OrderPickScanRequest request, Long operatorId, String operatorRole) {
-        PackOrder order = getOrder(orderId);
+        PackOrder order = getOrderForUpdate(orderId);
         PackOrderItem item = findOrderItemByTrackingNo(orderId, request.getTrackingNo());
         if (item == null) {
             throw new BusinessException("该包裹不在当前订单中");
         }
-        if (item.getPickStatus() != null && item.getPickStatus() == 1) {
+        if (order.getStatus() != PackOrder.Status.PENDING_PICK && order.getStatus() != PackOrder.Status.PENDING_PACK) {
+            throw new BusinessException("当前订单已离开拣货流程，请刷新列表");
+        }
+        if (Integer.valueOf(1).equals(item.getPickStatus())) {
+            Parcel parcel = getParcel(item.getParcelId());
+            boolean missingPhoto = outboundPhotos(parcel).isEmpty();
+            boolean missingWeight = item.getPickWeight() == null || item.getPickWeight().signum() <= 0;
+            if (missingPhoto || missingWeight) {
+                validatePickWeight(request.getPickWeight());
+                if (missingPhoto) {
+                    requirePickPhotos(request);
+                    parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
+                            .eq(Parcel::getId, parcel.getId())
+                            .set(Parcel::getOutboundImages, JSONUtil.toJsonStr(pickPhotos(request))));
+                }
+                if (missingWeight) {
+                    packOrderItemMapper.update(null, new LambdaUpdateWrapper<PackOrderItem>()
+                            .eq(PackOrderItem::getId, item.getId())
+                            .set(PackOrderItem::getPickWeight, request.getPickWeight()));
+                }
+                writeLog("ORDER_PICK_EVIDENCE_ADDED", "ORDER", String.valueOf(orderId), order.getOrderNo(),
+                        "补录拣货资料：" + parcel.getTrackingNo(), null, operatorId, operatorRole);
+            }
             return;
         }
-        markItemPicked(order, item, request, operatorId, operatorRole, "订单拣货扫码");
+        if (order.getStatus() != PackOrder.Status.PENDING_PICK) {
+            throw new BusinessException("当前订单不能拣货");
+        }
+        validatePickWeight(request.getPickWeight());
+        requirePickPhotos(request);
+        markItemPicked(order, item, request, operatorId, operatorRole, "订单拣货出库");
         if (allItemsPicked(orderId)) {
             moveOrderToPendingPack(order, operatorId);
         }
@@ -546,7 +713,8 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addPickItem(Long orderId, OrderPickAddRequest request, Long operatorId, String operatorRole) {
-        PackOrder order = getOrder(orderId);
+        PackOrder order = getOrderForUpdate(orderId);
+        requireEditablePickContents(order);
         Parcel parcel = getParcelByTrackingNo(request.getTrackingNo());
         if (parcel.getStatus() != Parcel.Status.IN_STOCK && parcel.getStatus() != Parcel.Status.PENDING_PICK) {
             throw new BusinessException("该包裹当前状态不可加入待拣货");
@@ -567,7 +735,8 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void removePickItems(Long orderId, OrderPickDeleteRequest request, Long operatorId, String operatorRole) {
-        PackOrder order = getOrder(orderId);
+        PackOrder order = getOrderForUpdate(orderId);
+        requireEditablePickContents(order);
         if (request == null || request.getItemIds() == null || request.getItemIds().isEmpty()) {
             return;
         }
@@ -599,6 +768,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updatePickItem(Long orderId, OrderPickUpdateRequest request, Long operatorId, String operatorRole) {
+        requireEditablePickContents(getOrderForUpdate(orderId));
         PackOrder order = getOrder(orderId);
         if (request.getItemId() == null) throw new BusinessException("缺少 itemId");
         PackOrderItem item = packOrderItemMapper.selectById(request.getItemId());
@@ -633,11 +803,23 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 "修改待拣货包裹信息: itemId=" + request.getItemId(), request, operatorId, operatorRole);
     }
 
+    private void requireEditablePickContents(PackOrder order) {
+        if (order.getCustomerShippingDeclaration() != null) {
+            throw new BusinessException("申请已锁定本次包裹、地址和申报。如需调整，请重新提交申请");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deletePickOrder(Long orderId, Long operatorId, String operatorRole) {
-        PackOrder order = getOrder(orderId);
+        PackOrder order = getOrderForUpdate(orderId);
+        if (order.getStatus() != PackOrder.Status.PENDING_PICK) {
+            throw new BusinessException("只有待拣货订单可以从拣货队列删除");
+        }
         List<PackOrderItem> items = listOrderItems(orderId);
+        if (items.stream().anyMatch(item -> Integer.valueOf(1).equals(item.getPickStatus()))) {
+            throw new BusinessException("订单已拣过部分包裹，请走取消与回库流程");
+        }
         List<Long> parcelIds = items.stream().map(PackOrderItem::getParcelId).toList();
         if (!parcelIds.isEmpty()) {
             parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
@@ -662,11 +844,16 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         }
         List<String> blocked = new ArrayList<>();
         for (Long orderId : orderIds) {
-            PackOrder order = packOrderMapper.selectById(orderId);
+            PackOrder order = packOrderMapper.selectOne(new LambdaQueryWrapper<PackOrder>()
+                    .eq(PackOrder::getId, orderId).last("FOR UPDATE"));
             if (order == null || defaultInt(order.getDeleted(), 0) == 1) continue;
             int status = defaultInt(order.getStatus(), 0);
             if (status == PackOrder.Status.PENDING_PICK) {
                 List<PackOrderItem> items = listOrderItems(orderId);
+                if (items.stream().anyMatch(item -> Integer.valueOf(1).equals(item.getPickStatus()))) {
+                    blocked.add(order.getOrderNo() + "（已拣货，请走取消与回库流程）");
+                    continue;
+                }
                 List<Long> parcelIds = items.stream().map(PackOrderItem::getParcelId).filter(Objects::nonNull).toList();
                 if (!parcelIds.isEmpty()) {
                     parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
@@ -708,6 +895,9 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 .eq(PackOrderItem::getOrderId, orderId)
                 .in(PackOrderItem::getId, request.getItemIds()));
         int ps = defaultInt(request.getPickStatus(), 0);
+        if (ps != 0) {
+            throw new BusinessException("请在订单内为每个包裹拍照并确认出库");
+        }
         for (PackOrderItem item : items) {
             item.setPickStatus(ps);
             item.setPickedAt(ps == 1 ? LocalDateTime.now() : null);
@@ -727,11 +917,9 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void pickAll(Long orderId, Long operatorId, String operatorRole) {
-        PackOrder order = getOrder(orderId);
-        List<PackOrderItem> items = listOrderItems(orderId);
-        for (PackOrderItem item : items) {
-            if (item.getPickStatus() != null && item.getPickStatus() == 1) continue;
-            markItemPicked(order, item, null, operatorId, operatorRole, "订单一键下架全部");
+        PackOrder order = getOrderForUpdate(orderId);
+        if (order.getStatus() != PackOrder.Status.PENDING_PICK || !allItemsPicked(orderId)) {
+            throw new BusinessException("请在订单内为每个包裹拍照并确认出库");
         }
         moveOrderToPendingPack(order, operatorId);
     }
@@ -758,24 +946,68 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void completeOrderPack(Long orderId, OrderPackCompleteRequest request, Long operatorId, String operatorRole) {
-        PackOrder order = getOrder(orderId);
-        if (order.getStatus() != PackOrder.Status.PENDING_PACK) {
-            throw new BusinessException("当前订单状态不可打包");
+        PackOrder order = getOrderForUpdate(orderId);
+        if (order.getStatus() != PackOrder.Status.PENDING_PACK || !allItemsPicked(orderId)) {
+            throw new BusinessException("请先完成订单内全部小包裹的拣货出库");
         }
-        if (request == null || request.getBoxes() == null || request.getBoxes().isEmpty()) {
-            throw new BusinessException("请至少新增一个件包");
+        List<OrderPickDetailVO.PickItem> pickedItems = buildPickItems(orderId);
+        if (pickedItems.size() != listOrderItems(orderId).size()
+                || pickedItems.stream().anyMatch(item -> !item.isHasOutboundPhoto()
+                        || item.getPickWeight() == null || item.getPickWeight().signum() <= 0)) {
+            throw new BusinessException("请保存所有小包裹的拣货照片和复称重量后再打包");
         }
-        if ("ORDER".equalsIgnoreCase(request.getBillingMethod()) && request.getBoxes().size() > 1) {
-            throw new BusinessException("订单计费模式仅允许一个件包");
+        List<PackOrderItem> items = listOrderItems(orderId);
+        List<OrderPackCompleteRequest.BoxItem> boxes = request == null ? null : request.getBoxes();
+        if (PackOrder.SourceType.ADMIN_BATCH_PICK.equals(order.getSourceType()) && boxes != null && boxes.size() != 1) {
+            throw new BusinessException("批量拣货订单的全部小包裹须合为一箱");
         }
+        if (boxes == null || boxes.isEmpty() || boxes.size() > items.size()) {
+            throw new BusinessException("请至少录入一箱，每箱至少放入一个小包裹");
+        }
+        Set<Long> remaining = items.stream().map(PackOrderItem::getId).collect(java.util.stream.Collectors.toSet());
+        List<Long> allItemIds = items.stream().map(PackOrderItem::getId).toList();
+        for (var box : boxes) {
+            if (box == null) throw new BusinessException("成品箱资料不能为空");
+            if (boxes.size() == 1 && box.getItemIds() == null) box.setItemIds(allItemIds);
+            if (box.getItemIds() == null || box.getItemIds().isEmpty()) {
+                throw new BusinessException("每个成品箱至少需要一个小包裹");
+            }
+            for (Long itemId : box.getItemIds()) {
+                if (!remaining.remove(itemId)) throw new BusinessException("包裹重复分箱或不属于当前订单");
+            }
+            if (!isWorkMeasurement(box.getActualWeight(), 3) || !isWorkMeasurement(box.getLengthCm(), 2)
+                    || !isWorkMeasurement(box.getWidthCm(), 2) || !isWorkMeasurement(box.getHeightCm(), 2)) {
+                throw new BusinessException("请为每箱填写有效的成品实重和长宽高");
+            }
+            if (order.getCustomerShippingDeclaration() != null) {
+                HuoMcLogisticsProvider.validateBoxDimensions(box.getLengthCm(), box.getWidthCm(), box.getHeightCm());
+            }
+            if (workflowSettings.packPhotoRequired() || box.getImages()!=null && !box.getImages().isEmpty()) requireWorkPhotos(box.getImages(), "请分别拍摄每个封箱后的成品包裹");
+        }
+        if (!remaining.isEmpty()) throw new BusinessException("请为所有小包裹分配成品箱");
         packOrderBoxMapper.delete(new LambdaQueryWrapper<PackOrderBox>().eq(PackOrderBox::getOrderId, orderId));
 
+        ShippingRoute linkedRoute = routeCatalog.route(order.getChannelId());
+        LogisticsChannel shippingChannel = routeCatalog.channel(order.getChannelId());
         BigDecimal totalBillingWeight = BigDecimal.ZERO;
-        for (int i = 0; i < request.getBoxes().size(); i++) {
-            OrderPackCompleteRequest.BoxItem boxItem = request.getBoxes().get(i);
+        BigDecimal totalActualWeight = BigDecimal.ZERO;
+        Map<Long, String> boxNumbersByParcel = new HashMap<>();
+        Map<Long, String> boxNumbersById = new HashMap<>();
+        Map<Long, Long> boxByItem = new HashMap<>();
+        for (int i = 0; i < boxes.size(); i++) {
+            OrderPackCompleteRequest.BoxItem boxItem = boxes.get(i);
+            if (linkedRoute!=null) {
+                boxItem.setRouteId(linkedRoute.getId());
+                boxItem.setChannelId(order.getChannelId());
+                checkPackageLimits(shippingChannel, linkedRoute, boxItem.getActualWeight(), boxItem.getLengthCm(),boxItem.getWidthCm(),boxItem.getHeightCm());
+            }
             PackOrderBox box = new PackOrderBox();
             box.setOrderId(orderId);
-            box.setBoxNo(StringUtils.hasText(boxItem.getBoxNo()) ? boxItem.getBoxNo() : order.getOrderNo() + "-" + (i + 1));
+            box.setBoxNo(order.getOrderNo() + "-" + (i + 1));
+            box.setSealedWeight(boxItem.getActualWeight());
+            box.setSealedLengthCm(boxItem.getLengthCm());
+            box.setSealedWidthCm(boxItem.getWidthCm());
+            box.setSealedHeightCm(boxItem.getHeightCm());
             box.setTrackingNo(boxItem.getTrackingNo());
             box.setBoxSpecId(boxItem.getBoxSpecId());
             box.setRouteId(boxItem.getRouteId());
@@ -785,11 +1017,11 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             box.setActualWeight(defaultDecimal(boxItem.getActualWeight()));
             box.setWeight(defaultDecimal(boxItem.getWeight()));
             // 箱子型号优先自动带出尺寸和箱费
-            BoxSpec spec = getEnabledBoxSpec(boxItem.getBoxSpecId());
+            BoxSpec spec = getEnabledBoxSpec(boxItem.getBoxSpecId(), order.getWarehouseCode());
             if (spec != null) {
-                box.setLengthCm(defaultDecimal(spec.getLength()));
-                box.setWidthCm(defaultDecimal(spec.getWidth()));
-                box.setHeightCm(defaultDecimal(spec.getHeight()));
+                box.setLengthCm(defaultDecimal(boxItem.getLengthCm() != null ? boxItem.getLengthCm() : spec.getLength()));
+                box.setWidthCm(defaultDecimal(boxItem.getWidthCm() != null ? boxItem.getWidthCm() : spec.getWidth()));
+                box.setHeightCm(defaultDecimal(boxItem.getHeightCm() != null ? boxItem.getHeightCm() : spec.getHeight()));
                 box.setBoxFee(defaultDecimal(spec.getPrice()));
             } else {
                 box.setLengthCm(defaultDecimal(boxItem.getLengthCm()));
@@ -812,7 +1044,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             box.setServiceOption(boxItem.getServiceOption());
             box.setCustomFee(defaultDecimal(boxItem.getCustomFee()));
             box.setRouteFee(route != null ? calcRouteFee(route, billingWeight) : defaultDecimal(boxItem.getRouteFee()));
-            PackServiceFee serviceFee = getEnabledPackServiceFee(boxItem.getServiceFeeId());
+            PackServiceFee serviceFee = getEnabledPackServiceFee(boxItem.getServiceFeeId(), order.getWarehouseCode());
             box.setOperationFee(serviceFee != null ? defaultDecimal(serviceFee.getPrice()) : defaultDecimal(boxItem.getOperationFee()));
             if (spec == null) {
                 box.setBoxFee(defaultDecimal(boxItem.getBoxFee()));
@@ -831,27 +1063,39 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             box.setImagesJson(boxItem.getImages() == null ? null : JSONUtil.toJsonStr(boxItem.getImages()));
             box.setRemark(boxItem.getRemark());
             packOrderBoxMapper.insert(box);
+            boxNumbersById.put(box.getId(), box.getBoxNo());
             totalBillingWeight = totalBillingWeight.add(billingWeight);
+            totalActualWeight = totalActualWeight.add(boxItem.getActualWeight());
+            for (Long itemId : boxItem.getItemIds()) boxByItem.put(itemId, box.getId());
         }
 
-        // 标记订单包裹打包状态
-        List<PackOrderItem> items = listOrderItems(orderId);
         for (PackOrderItem item : items) {
+            item.setPackedBoxId(boxByItem.get(item.getId()));
+            boxNumbersByParcel.put(item.getParcelId(), boxNumbersById.get(item.getPackedBoxId()));
             item.setPackStatus(1);
             item.setPackedAt(LocalDateTime.now());
             packOrderItemMapper.updateById(item);
             Parcel parcel = getParcel(item.getParcelId());
             parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
                     .eq(Parcel::getId, item.getParcelId())
-                    .set(Parcel::getStatus, Parcel.Status.PACKED));
+                    .set(Parcel::getStatus, Parcel.Status.PACKED)
+                    .set(Parcel::getRepackNo, null));
             writeLog("ORDER_PACK_COMPLETE_ITEM", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
-                    "包裹完成打包处理", request, operatorId, operatorRole);
+                    "包裹完成打包处理", null, operatorId, operatorRole);
         }
 
+        String shipmentDetails = order.getCustomerShippingDeclaration() == null ? null
+                : CustomerShippingDeclaration.read(objectMapper, order.getCustomerShippingDeclaration())
+                        .forPackedOrder(order, boxNumbersByParcel).write(objectMapper);
         packOrderMapper.update(null, new LambdaUpdateWrapper<PackOrder>()
                 .eq(PackOrder::getId, orderId)
-                .set(PackOrder::getBillingMethod, request.getBillingMethod())
-                .set(PackOrder::getBoxCount, request.getBoxes().size())
+                .set(shipmentDetails != null, PackOrder::getHuomcShipmentDetails, shipmentDetails)
+                .set(PackOrder::getBillingMethod, boxes.size() > 1 ? "PACKAGE" : request.getBillingMethod())
+                .set(PackOrder::getBoxCount, boxes.size())
+                .set(PackOrder::getActualWeight, totalActualWeight)
+                .set(PackOrder::getLengthCm, boxes.size() == 1 ? boxes.getFirst().getLengthCm() : null)
+                .set(PackOrder::getWidthCm, boxes.size() == 1 ? boxes.getFirst().getWidthCm() : null)
+                .set(PackOrder::getHeightCm, boxes.size() == 1 ? boxes.getFirst().getHeightCm() : null)
                 .set(PackOrder::getBillingWeight, totalBillingWeight)
                 .set(PackOrder::getStatus, PackOrder.Status.PENDING_QUOTE)
                 .set(PackOrder::getPackTime, LocalDateTime.now())
@@ -865,6 +1109,9 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     public OrderQuoteDetailVO getOrderQuoteDetail(Long orderId) {
         PackOrder order = getOrder(orderId);
         OrderQuoteDetailVO vo = new OrderQuoteDetailVO();
+        vo.setWarehouseCode(order.getWarehouseCode());
+        ShippingRoute linked = routeCatalog.route(order.getChannelId());
+        if (linked!=null) vo.setLinkedRouteId(linked.getId());
         vo.setOrderId(order.getId());
         vo.setOrderNo(order.getOrderNo());
         vo.setReceiverName(order.getReceiverName());
@@ -872,6 +1119,22 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         vo.setReceiverPostCode(order.getReceiverPostCode());
         vo.setReceiverPassport(order.getReceiverPassport());
         vo.setReceiverAddress(order.getReceiverAddress());
+        vo.setReceiverCountry(order.getReceiverCountry());
+        vo.setReceiverProvince(order.getReceiverProvince());
+        vo.setReceiverCity(order.getReceiverCity());
+        vo.setReceiverDistrict(order.getReceiverDistrict());
+        vo.setCustomerAddressConfirmed(order.getReceiverAddressId() != null);
+        vo.setCustomerDeclarationConfirmed(order.getCustomerShippingDeclaration() != null);
+        vo.setChannelId(order.getChannelId());
+        vo.setShipmentDetails(HuoMcShipmentDetails.read(objectMapper, order.getHuomcShipmentDetails()));
+        vo.setChannels(channelMapper.selectList(new LambdaQueryWrapper<LogisticsChannel>()
+                        .select(LogisticsChannel::getId, LogisticsChannel::getName, LogisticsChannel::getProviderType)
+                        .eq(vo.isCustomerDeclarationConfirmed(), LogisticsChannel::getId, order.getChannelId())
+                        .eq(!vo.isCustomerDeclarationConfirmed(), LogisticsChannel::getStatus, 1)
+                        .eq(!vo.isCustomerDeclarationConfirmed(), LogisticsChannel::getArchived, 0)
+                        .orderByAsc(LogisticsChannel::getName)).stream()
+                .map(channel -> new OrderQuoteDetailVO.QuoteChannel(channel.getId(), channel.getName(), channel.getProviderType()))
+                .toList());
         vo.setBillingMethod(order.getBillingMethod());
         vo.setRemoteFee(defaultDecimal(order.getRemoteFee()));
         vo.setOverweightFee(defaultDecimal(order.getOverweightFee()));
@@ -906,30 +1169,62 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         if (request == null) {
             throw new BusinessException("报价参数不能为空");
         }
-        PackOrder order = getOrder(orderId);
+        PackOrder order = getOrderForUpdate(orderId);
         if (order.getStatus() != PackOrder.Status.PENDING_QUOTE) {
             throw new BusinessException("当前订单状态不可报价");
         }
+        Long channelId = request.getChannelId() != null ? request.getChannelId() : order.getChannelId();
+        boolean customerDeclaration = order.getCustomerShippingDeclaration() != null;
+        if (customerDeclaration && !Objects.equals(channelId, order.getChannelId())) {
+            throw new BusinessException("请使用申请时选择的运输方式");
+        }
+        LogisticsChannel channel = channelId == null ? null : channelMapper.selectById(channelId);
+        if (channel == null || !Integer.valueOf(1).equals(channel.getStatus())) {
+            throw new BusinessException("请选择已启用的发货渠道");
+        }
+        if (customerDeclaration && !LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType())) {
+            throw new BusinessException("申请时选择的货满舱渠道配置已变更，请恢复渠道配置后再报价");
+        }
+        HuoMcShipmentDetails details = LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType())
+                ? validateHuomcDetails(channel, customerDeclaration
+                        ? HuoMcShipmentDetails.read(objectMapper, order.getHuomcShipmentDetails())
+                        : confirmedShipmentDetails(order, request.getShipmentDetails())) : null;
+
         if (request.getBoxes() != null && !request.getBoxes().isEmpty()) {
             for (OrderQuoteConfirmRequest.BoxEditItem edit : request.getBoxes()) {
-                applyQuoteBoxEdit(orderId, edit);
+                if (defaultInt(order.getBoxCount(), 0) > 0 && edit != null && edit.getId() == null) {
+                    throw new BusinessException("请在已打包的成品包裹上报价，报价时不能新增件包");
+                }
+                if (edit == null) throw new BusinessException("成品箱信息不能为空");
+                ShippingRoute linked = routeCatalog.route(channelId);
+                if (linked!=null) {
+                    if (edit.getRouteId()!=null && !linked.getId().equals(edit.getRouteId())) throw new BusinessException("计费线路与申请线路不一致");
+                    edit.setRouteId(linked.getId());
+                }
+                applyQuoteBoxEdit(orderId, edit, order.getWarehouseCode());
             }
         }
         List<PackOrderBox> boxes = packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>()
                 .eq(PackOrderBox::getOrderId, orderId));
+        if (boxes.size() > 1 && !LogisticsChannel.ProviderType.HUOMC.equals(channel.getProviderType())
+                && !LogisticsChannel.ProviderType.MANUAL.equals(channel.getProviderType())) {
+            throw new BusinessException("该运输方式暂不支持一单多箱，请改选货满舱或手工渠道");
+        }
+        if (details != null) {
+            huoMcProvider.requireAvailableDestination(order, channel, boxes, details);
+        }
         String billingMethod = defaultString(request.getBillingMethod(), order.getBillingMethod());
         if ("ORDER".equalsIgnoreCase(billingMethod) && boxes.size() > 1) {
             throw new BusinessException("订单计费模式只能有1个件包");
         }
-        BigDecimal packageTotal = boxes.stream().map(PackOrderBox::getTotalAmount).filter(v -> v != null)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal packageTotal = boxes.stream().map(this::quoteBoxTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal remoteFee = defaultDecimal(request.getRemoteFee());
-        BigDecimal overweightFee = defaultDecimal(request.getOverweightFee());
-        BigDecimal oversizeFee = defaultDecimal(request.getOversizeFee());
-        BigDecimal extraFee = defaultDecimal(request.getExtraFee());
-        BigDecimal storageFee = defaultDecimal(request.getStorageFee());
-        BigDecimal inspectionFee = defaultDecimal(request.getInspectionFee());
+        BigDecimal remoteFee = quoteFee(request.getRemoteFee());
+        BigDecimal overweightFee = quoteFee(request.getOverweightFee());
+        BigDecimal oversizeFee = quoteFee(request.getOversizeFee());
+        BigDecimal extraFee = quoteFee(request.getExtraFee());
+        BigDecimal storageFee = quoteFee(request.getStorageFee());
+        BigDecimal inspectionFee = quoteFee(request.getInspectionFee());
         BigDecimal customFeeTotal = BigDecimal.ZERO;
         BigDecimal routeFeeTotal = boxes.stream().map(PackOrderBox::getRouteFee).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal boxFeeTotal = boxes.stream().map(PackOrderBox::getBoxFee).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -948,7 +1243,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 fee.setFeeType(defaultString(feeItem.getFeeType(), "CUSTOM"));
                 fee.setFeeName(defaultString(feeItem.getFeeName(), "自定义费用"));
                 fee.setFeeNameEn(feeItem.getFeeNameEn());
-                fee.setAmount(defaultDecimal(feeItem.getAmount()));
+                fee.setAmount(quoteFee(feeItem.getAmount()));
                 fee.setRemark(feeItem.getRemark());
                 customFeeTotal = customFeeTotal.add(fee.getAmount());
                 packOrderFeeMapper.insert(fee);
@@ -957,13 +1252,23 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
         BigDecimal total = packageTotal.add(remoteFee).add(overweightFee).add(oversizeFee).add(extraFee)
                 .add(storageFee).add(inspectionFee).add(customFeeTotal);
-        BigDecimal actualQuote = defaultDecimal(request.getActualQuoteAmount());
-        if (actualQuote.compareTo(BigDecimal.ZERO) <= 0) {
-            actualQuote = total;
+        BigDecimal actualQuote = quoteFee(total);
+        if (actualQuote.signum() <= 0) {
+            throw new BusinessException("客户应付必须大于零，请核对费用明细");
         }
 
         packOrderMapper.update(null, new LambdaUpdateWrapper<PackOrder>()
                 .eq(PackOrder::getId, orderId)
+                .set(PackOrder::getChannelId, channelId)
+                .set(PackOrder::getHuomcShipmentDetails, details == null ? null : details.write(objectMapper))
+                .set(PackOrder::getReceiverName, details == null ? order.getReceiverName() : details.receiverName())
+                .set(PackOrder::getReceiverPhone, details == null ? order.getReceiverPhone() : details.receiverPhone())
+                .set(PackOrder::getReceiverCountry, details == null ? order.getReceiverCountry() : details.countryCode())
+                .set(PackOrder::getReceiverPostCode, details == null ? order.getReceiverPostCode() : details.postCode())
+                .set(PackOrder::getReceiverProvince, details == null ? order.getReceiverProvince() : details.province())
+                .set(PackOrder::getReceiverCity, details == null ? order.getReceiverCity() : details.city())
+                .set(PackOrder::getReceiverDistrict, details == null ? order.getReceiverDistrict() : details.district())
+                .set(PackOrder::getReceiverAddress, details == null ? order.getReceiverAddress() : details.address())
                 .set(PackOrder::getQuoteStatus, 1)
                 .set(PackOrder::getQuotedAt, LocalDateTime.now())
                 .set(PackOrder::getQuotedBy, operatorId)
@@ -984,11 +1289,50 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 .set(PackOrder::getQuoteTime, LocalDateTime.now())
                 .set(PackOrder::getStatus, PackOrder.Status.PENDING_PAY));
 
+        quoteNotices.create(order, actualQuote);
         writeLog("ORDER_QUOTE_CONFIRM", "ORDER", String.valueOf(orderId), order.getOrderNo(),
-                "订单报价确认，进入待支付", request, operatorId, operatorRole);
+                "订单报价确认，进入待支付", Map.of("channelId", channelId, "payableAmount", actualQuote), operatorId, operatorRole);
     }
 
-    private void applyQuoteBoxEdit(Long orderId, OrderQuoteConfirmRequest.BoxEditItem edit) {
+    private HuoMcShipmentDetails confirmedShipmentDetails(PackOrder order, HuoMcShipmentDetails details) {
+        if (details == null || order.getReceiverAddressId() == null) return details;
+        return new HuoMcShipmentDetails(order.getReceiverName(), order.getReceiverPhone(), order.getReceiverCountry(),
+                order.getReceiverProvince(), order.getReceiverCity(), order.getReceiverDistrict(), order.getReceiverPostCode(),
+                order.getReceiverAddress(), details.invoiceCurrencyCode(), details.declaredInvoiceCurrencyCode(), details.items());
+    }
+
+    private HuoMcShipmentDetails validateHuomcDetails(LogisticsChannel channel, HuoMcShipmentDetails details) {
+        if (!StringUtils.hasText(channel.getHuomcProductCode()) || channel.getHuomcProductCode().length() > 30) {
+            throw new BusinessException("所选渠道尚未配置有效的货满舱运输方式编码");
+        }
+        if (details == null) throw new BusinessException("请填写货满舱收件与商品申报资料");
+        var violations = validator.validate(details);
+        if (!violations.isEmpty()) {
+            var violation = violations.iterator().next();
+            throw new BusinessException(violation.getMessage() + "（" + violation.getPropertyPath() + "）");
+        }
+        if (details.items().stream().anyMatch(item -> item.totalPrice().precision() - item.totalPrice().scale() > 9)) {
+            throw new BusinessException("商品申报总价超出货满舱字段允许范围");
+        }
+        return details;
+    }
+
+    private BigDecimal quoteFee(BigDecimal fee) {
+        BigDecimal amount = defaultDecimal(fee);
+        if (amount.signum() < 0 || amount.stripTrailingZeros().scale() > 2
+                || amount.compareTo(new BigDecimal("99999999.99")) > 0) {
+            throw new BusinessException("报价费用须为有效的非负金额，最多两位小数");
+        }
+        return amount;
+    }
+
+    private BigDecimal quoteBoxTotal(PackOrderBox box) {
+        return quoteFee(box.getRouteFee()).add(quoteFee(box.getOperationFee()))
+                .add(quoteFee(box.getBoxFee())).add(quoteFee(box.getInsuranceFee()))
+                .add(quoteFee(box.getCustomFee()));
+    }
+
+    private void applyQuoteBoxEdit(Long orderId, OrderQuoteConfirmRequest.BoxEditItem edit, String warehouseCode) {
         if (edit == null) return;
         PackOrderBox box;
         boolean isNew = edit.getId() == null;
@@ -1003,7 +1347,9 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             if (box == null || !orderId.equals(box.getOrderId())) return;
         }
 
-        box.setBoxNo(defaultString(edit.getBoxNo(), box.getBoxNo()));
+        if (!StringUtils.hasText(box.getBoxNo())) {
+            box.setBoxNo(defaultString(edit.getBoxNo(), getOrder(orderId).getOrderNo() + "-1"));
+        }
         box.setTrackingNo(defaultString(edit.getTrackingNo(), box.getTrackingNo()));
         box.setServiceOption(defaultString(edit.getServiceOption(), box.getServiceOption()));
         box.setBoxSpecId(edit.getBoxSpecId());
@@ -1030,7 +1376,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 BigDecimal itemVolumeWeight = route == null
                         ? calcVolumeWeight(itemLength, itemWidth, itemHeight)
                         : calcVolumeWeightByFactor(itemLength, itemWidth, itemHeight, route.getVolumeWeightFactor());
-                BigDecimal itemBillingWeight = itemWeight.max(itemVolumeWeight);
+                BigDecimal itemBillingWeight = route == null ? itemWeight.max(itemVolumeWeight) : calcBillingWeightByRoute(itemWeight, itemVolumeWeight, route);
                 sumActualWeight = sumActualWeight.add(itemWeight);
                 sumVolumeWeight = sumVolumeWeight.add(itemVolumeWeight);
                 sumBillingWeight = sumBillingWeight.add(itemBillingWeight);
@@ -1048,16 +1394,15 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             box.setVolumeWeight(sumVolumeWeight);
             box.setBillingWeight(sumBillingWeight);
             box.setDensity(calcDensity(sumBillingWeight, sumVolumeM3));
-            box.setBoxSpecId(null);
             box.setBoxFee(defaultDecimal(edit.getBoxFee()));
         } else {
             box.setActualWeight(defaultDecimal(edit.getActualWeight()));
             box.setWeight(defaultDecimal(edit.getWeight()));
-            BoxSpec spec = getEnabledBoxSpec(edit.getBoxSpecId());
+            BoxSpec spec = getEnabledBoxSpec(edit.getBoxSpecId(), warehouseCode);
             if (spec != null) {
-                box.setLengthCm(defaultDecimal(spec.getLength()));
-                box.setWidthCm(defaultDecimal(spec.getWidth()));
-                box.setHeightCm(defaultDecimal(spec.getHeight()));
+                box.setLengthCm(defaultDecimal(edit.getLengthCm() != null ? edit.getLengthCm() : spec.getLength()));
+                box.setWidthCm(defaultDecimal(edit.getWidthCm() != null ? edit.getWidthCm() : spec.getWidth()));
+                box.setHeightCm(defaultDecimal(edit.getHeightCm() != null ? edit.getHeightCm() : spec.getHeight()));
                 box.setBoxFee(defaultDecimal(spec.getPrice()));
             } else {
                 box.setLengthCm(defaultDecimal(edit.getLengthCm()));
@@ -1078,30 +1423,31 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             box.setDensity(calcDensity(billingWeight, volumeM3));
         }
 
-        if (route != null) {
-            box.setRouteName(route.getRouteName());
-            box.setRouteFee(calcRouteFee(route, defaultDecimal(box.getBillingWeight())));
-        } else {
-            box.setRouteFee(defaultDecimal(edit.getRouteFee()));
-            box.setRouteName(null);
+        box.setRouteName(route == null ? null : route.getRouteName());
+        BigDecimal freight = edit.getRouteFee();
+        if (freight == null && route != null) {
+            freight = calcRouteFee(route, defaultDecimal(box.getBillingWeight()));
         }
+        box.setRouteFee(quoteFee(freight));
+        if (edit.getBoxFee() != null) box.setBoxFee(quoteFee(edit.getBoxFee()));
 
-        PackServiceFee serviceFee = getEnabledPackServiceFee(edit.getServiceFeeId());
-        if (serviceFee != null) box.setOperationFee(defaultDecimal(serviceFee.getPrice()));
-        else box.setOperationFee(defaultDecimal(edit.getOperationFee()));
-        InsuranceConfig insuranceConfig = getEnabledInsuranceConfig(edit.getInsuranceConfigId());
-        if (insuranceConfig != null) {
-            box.setInsuranceFee(calcInsuranceFee(insuranceConfig, defaultDecimal(box.getRouteFee()).add(defaultDecimal(box.getBoxFee())).add(defaultDecimal(box.getOperationFee()))));
-        } else {
-            box.setInsuranceFee(defaultDecimal(edit.getInsuranceFee()));
+        BigDecimal operationFee = edit.getOperationFee();
+        if (operationFee == null) {
+            PackServiceFee service = getEnabledPackServiceFee(edit.getServiceFeeId(), warehouseCode);
+            if (service != null) operationFee = service.getPrice();
         }
+        box.setOperationFee(quoteFee(operationFee));
 
-        box.setCustomFee(defaultDecimal(edit.getCustomFee()));
-        box.setTotalAmount(defaultDecimal(box.getRouteFee())
-                .add(defaultDecimal(box.getOperationFee()))
-                .add(defaultDecimal(box.getBoxFee()))
-                .add(defaultDecimal(box.getInsuranceFee()))
-                .add(defaultDecimal(box.getCustomFee())));
+        BigDecimal insuranceFee = edit.getInsuranceFee();
+        if (insuranceFee == null) {
+            InsuranceConfig insurance = getEnabledInsuranceConfig(edit.getInsuranceConfigId());
+            if (insurance != null) {
+                insuranceFee = calcInsuranceFee(insurance, box.getRouteFee().add(box.getBoxFee()).add(box.getOperationFee()));
+            }
+        }
+        box.setInsuranceFee(quoteFee(insuranceFee));
+        box.setCustomFee(quoteFee(edit.getCustomFee()));
+        box.setTotalAmount(quoteFee(quoteBoxTotal(box)));
         box.setImagesJson(edit.getImages() == null ? box.getImagesJson() : JSONUtil.toJsonStr(edit.getImages()));
         if (StringUtils.hasText(edit.getRemark())) box.setRemark(edit.getRemark());
         if (isNew) {
@@ -1109,6 +1455,89 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         } else {
             packOrderBoxMapper.updateById(box);
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void recordPaymentReceipt(Long orderId, OrderPaymentReceiptRequest request, Long operatorId, String operatorRole) {
+        PackOrder order = getOrderForUpdate(orderId);
+        wechatPayments.requireNoPendingAttempt(orderId);
+        if (request.amount() == null || request.amount().signum() <= 0 || order.getPayableAmount() == null || order.getPayableAmount().compareTo(request.amount()) != 0) {
+            throw new BusinessException("实收金额必须与订单应付金额一致");
+        }
+
+        LocalDateTime receivedAt = LocalDateTime.now();
+        int updated = packOrderMapper.update(null, new LambdaUpdateWrapper<PackOrder>()
+                .eq(PackOrder::getId, orderId)
+                .eq(PackOrder::getPayableAmount, request.amount())
+                .and(w -> w.eq(PackOrder::getStatus, PackOrder.Status.PENDING_PAY)
+                        .or(legacy -> legacy.eq(PackOrder::getStatus, PackOrder.Status.PENDING_CONFIRM)
+                                .likeRight(PackOrder::getPayTransactionId, "MOCK_")))
+                .set(PackOrder::getPaidAmount, request.amount())
+                .set(PackOrder::getBalanceAmount, BigDecimal.ZERO)
+                .set(PackOrder::getPayStatus, PackOrder.PayStatus.PAID)
+                .set(PackOrder::getPaymentStatus, 1)
+                .set(PackOrder::getPayTime, receivedAt)
+                .set(PackOrder::getPayTransactionId, "RECEIPT-" + orderId)
+                .set(PackOrder::getBookingPending, order.getHuomcShipmentDetails() != null)
+                .set(PackOrder::getStatus, PackOrder.Status.PENDING_SHIP));
+        if (updated != 1) {
+            throw new BusinessException("订单已处理或当前状态不能确认收款，请刷新");
+        }
+
+        writeLog("ORDER_PAYMENT_RECEIPT", "ORDER", String.valueOf(orderId), order.getOrderNo(),
+                "已核实收款并转入待发货", request, operatorId, operatorRole);
+    }
+
+    @Override
+    public Map<String, Object> recordDetail(String kind, Long id) {
+        Map<String, Object> result = new HashMap<>();
+        if ("parcel".equals(kind)) {
+            Parcel parcel = getParcel(id);
+            result.put("record", toPackageVO(parcel));
+            result.put("lengthCm", parcel.getLengthCm());
+            result.put("widthCm", parcel.getWidthCm());
+            result.put("heightCm", parcel.getHeightCm());
+            PackOrderItem picked = packOrderItemMapper.selectOne(new LambdaQueryWrapper<PackOrderItem>()
+                    .eq(PackOrderItem::getParcelId, id).eq(PackOrderItem::getPickStatus, 1)
+                    .orderByDesc(PackOrderItem::getId).last("LIMIT 1"));
+            if (picked != null) result.put("pickWeight", picked.getPickWeight());
+            List<Long> ids = packOrderItemMapper.selectList(new LambdaQueryWrapper<PackOrderItem>()
+                    .select(PackOrderItem::getOrderId).eq(PackOrderItem::getParcelId, id))
+                    .stream().map(PackOrderItem::getOrderId).distinct().toList();
+            result.put("orders", ids.isEmpty() ? List.of() : packOrderMapper.selectList(
+                    new LambdaQueryWrapper<PackOrder>().select(PackOrder::getId, PackOrder::getOrderNo,
+                            PackOrder::getShipTime, PackOrder::getPackTime, PackOrder::getPayTime, PackOrder::getQuoteTime)
+                            .in(PackOrder::getId, ids).eq(PackOrder::getDeleted, 0).orderByDesc(PackOrder::getId)));
+            PackageLogEntry first = packageLogEntryMapper.selectOne(new LambdaQueryWrapper<PackageLogEntry>()
+                    .eq(PackageLogEntry::getParcelId, id)
+                    .in(PackageLogEntry::getOperationType, "PACKAGE_INBOUND", "FIRST_INBOUND_SNAPSHOT")
+                    .orderByAsc(PackageLogEntry::getCreatedAt).last("LIMIT 1"));
+            if (first != null) result.put("firstInbound", first.getCreatedAt());
+            if (parcel.getInTime() != null && Integer.valueOf(Parcel.Status.IN_STOCK).equals(parcel.getStatus())) {
+                result.put("days", java.time.temporal.ChronoUnit.DAYS.between(parcel.getInTime().toLocalDate(), LocalDate.now()));
+            }
+        } else if ("order".equals(kind)) {
+            PackOrder order = getOrder(id);
+            result.put("record", toOrderVO(order));
+            result.put("actualWeight", order.getActualWeight());
+            result.put("volumeWeight", order.getVolumeWeight());
+            result.put("items", buildPickItems(id));
+            if (StringUtils.hasText(order.getHuomcShipmentDetails())) {
+                result.put("declaration", HuoMcShipmentDetails.read(objectMapper, order.getHuomcShipmentDetails()));
+            }
+            result.put("boxes", packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>()
+                    .select(PackOrderBox::getBoxNo, PackOrderBox::getActualWeight, PackOrderBox::getSealedWeight, PackOrderBox::getLengthCm,
+                            PackOrderBox::getWidthCm, PackOrderBox::getHeightCm, PackOrderBox::getBillingWeight,
+                            PackOrderBox::getRouteFee, PackOrderBox::getOperationFee, PackOrderBox::getBoxFee,
+                            PackOrderBox::getInsuranceFee, PackOrderBox::getCustomFee, PackOrderBox::getCarrierTrackNo,
+                            PackOrderBox::getDispatchedAt).eq(PackOrderBox::getOrderId, id).orderByAsc(PackOrderBox::getId)));
+            result.put("fees", packOrderFeeMapper.selectList(new LambdaQueryWrapper<PackOrderFee>()
+                    .eq(PackOrderFee::getOrderId, id)));
+        } else {
+            throw new BusinessException("记录类型无效");
+        }
+        return result;
     }
 
     @Override
@@ -1136,17 +1565,18 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         Parcel parcel = getParcel(parcelId);
         Map<String, Object> result = new HashMap<>();
         result.put("parcelId", parcelId);
+        result.put("receivedWeight", parcel.getReceiveWeight());
+        result.put("forecastWeight", parcel.getForecastWeight());
         result.put("status", parcel.getStatus());
         List<Map<String, Object>> groups = new ArrayList<>();
-
-        groups.add(buildImageGroup("PRE_DECLARE", "预报图片", true, parseJsonImages(parcel.getPhotoUrls())));
-        boolean inboundVisible = parcel.getStatus() != null && parcel.getStatus() >= Parcel.Status.IN_STOCK;
-        groups.add(buildImageGroup("INBOUND", "入库照片", inboundVisible, parseJsonImages(parcel.getInboundImages())));
-        boolean outboundVisible = parcel.getStatus() != null
-                && (parcel.getStatus() == Parcel.Status.OUT_STOCK || parcel.getStatus() >= Parcel.Status.SHIPPED
-                || parcel.getOutboundTime() != null);
-        groups.add(buildImageGroup("OUTBOUND", "出库照片", outboundVisible, parseJsonImages(parcel.getOutboundImages())));
-
+        if (parcel.getOutboundTime() != null) {
+            List<String> images = outboundPhotos(parcel);
+            if (!images.isEmpty()) {
+                boolean picked = "PICK".equals(parcel.getOutboundType());
+                String title = picked ? "拣货照片 · " + parcel.getTrackingNo() : "出库照片";
+                groups.add(buildImageGroup(picked ? "PICK" : "OUTBOUND", title, true, images));
+            }
+        }
         result.put("groups", groups);
         return result;
     }
@@ -1158,37 +1588,50 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         List<Long> parcelIds = items.stream().map(PackOrderItem::getParcelId).toList();
         List<Parcel> parcels = parcelIds.isEmpty() ? List.of() : parcelMapper.selectList(new LambdaQueryWrapper<Parcel>().in(Parcel::getId, parcelIds));
 
-        List<String> inboundImages = new ArrayList<>();
-        List<String> preDeclareImages = new ArrayList<>();
-        List<String> outboundImages = new ArrayList<>();
-        for (Parcel p : parcels) {
-            inboundImages.addAll(parseJsonImages(p.getInboundImages()));
-            preDeclareImages.addAll(parseJsonImages(p.getPhotoUrls()));
-            outboundImages.addAll(parseJsonImages(p.getOutboundImages()));
+        Map<Long, Parcel> parcelById = new HashMap<>();
+        parcels.forEach(parcel -> parcelById.put(parcel.getId(), parcel));
+        List<OrderPickTask> tasks = orderPickTaskMapper.selectList(new LambdaQueryWrapper<OrderPickTask>()
+                .eq(OrderPickTask::getOrderId, orderId).eq(OrderPickTask::getPickStatus, 1)
+                .orderByAsc(OrderPickTask::getId));
+        Map<Long, List<String>> pickImagesByParcel = new HashMap<>();
+        Map<Long, String> pickNumbers = new HashMap<>();
+        for (OrderPickTask task : tasks) {
+            List<String> images = pickImagesByParcel.computeIfAbsent(task.getParcelId(), id -> new ArrayList<>());
+            List<String> taskImages = parseJsonImages(task.getImagesJson());
+            taskImages.addAll(parseJsonImages(task.getCameraImagesJson()));
+            if (!taskImages.isEmpty() && StringUtils.hasText(task.getTrackingNo())) {
+                pickNumbers.put(task.getParcelId(), task.getTrackingNo());
+            }
+            images.addAll(taskImages);
         }
-
-        List<OrderPickTask> tasks = orderPickTaskMapper.selectList(new LambdaQueryWrapper<OrderPickTask>().eq(OrderPickTask::getOrderId, orderId));
-        List<String> pickImages = new ArrayList<>();
-        for (OrderPickTask t : tasks) {
-            pickImages.addAll(parseJsonImages(t.getImagesJson()));
-            pickImages.addAll(parseJsonImages(t.getCameraImagesJson()));
-        }
-
-        List<PackOrderBox> boxes = packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>().eq(PackOrderBox::getOrderId, orderId));
-        List<String> packImages = new ArrayList<>();
-        for (PackOrderBox b : boxes) packImages.addAll(parseJsonImages(b.getImagesJson()));
-
-        Shipment shipment = shipmentMapper.findLatestByOrderId(orderId);
-        List<String> shipImages = shipment == null ? List.of() : parseJsonImages(shipment.getShipImages());
-        List<String> signImages = order.getStatus() != null && order.getStatus() >= PackOrder.Status.COMPLETED ? preDeclareImages : List.of();
 
         List<Map<String, Object>> groups = new ArrayList<>();
-        if (!inboundImages.isEmpty()) groups.add(buildImageGroup("INBOUND", "入库照片", true, inboundImages));
-        if ((order.getStatus() <= PackOrder.Status.PENDING_PACK || !pickImages.isEmpty()) && !pickImages.isEmpty()) groups.add(buildImageGroup("PICK", "拣货照片", true, pickImages));
-        if ((order.getStatus() >= PackOrder.Status.PENDING_QUOTE || !packImages.isEmpty()) && !packImages.isEmpty()) groups.add(buildImageGroup("PACK", "打包照片", true, packImages));
-        if ((order.getStatus() >= PackOrder.Status.SHIPPED || !shipImages.isEmpty()) && !shipImages.isEmpty()) groups.add(buildImageGroup("SHIP", "发货照片", true, shipImages));
-        if ((order.getStatus() >= PackOrder.Status.COMPLETED || !signImages.isEmpty()) && !signImages.isEmpty()) groups.add(buildImageGroup("SIGN", "签收凭证", true, signImages));
-        if (groups.isEmpty()) groups.add(buildImageGroup("INBOUND", "入库照片", true, List.of()));
+        for (PackOrderItem item : items) {
+            Long parcelId = item.getParcelId();
+            Parcel parcel = parcelById.get(parcelId);
+            List<String> images = pickImagesByParcel.getOrDefault(parcelId, List.of());
+            // 旧数据可能只在小包裹保存照片。核对归属后再使用。
+            if (images.isEmpty() && Integer.valueOf(1).equals(item.getPickStatus()) && parcel != null
+                    && "PICK".equals(parcel.getOutboundType()) && StringUtils.hasText(parcel.getOutboundImages())
+                    && orderId.equals(packOrderItemMapper.findLatestOrderIdByParcelId(parcelId))) {
+                images = parseJsonImages(parcel.getOutboundImages());
+            }
+            String trackingNo = pickNumbers.getOrDefault(parcelId, parcel == null ? null : parcel.getTrackingNo());
+            if (!images.isEmpty()) {
+                String title = StringUtils.hasText(trackingNo) ? "拣货照片 · " + trackingNo : "拣货照片";
+                groups.add(buildImageGroup("PICK_" + parcelId, title, true, images.stream().distinct().toList()));
+            }
+        }
+        List<PackOrderBox> boxes = packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>()
+                .eq(PackOrderBox::getOrderId, orderId).orderByAsc(PackOrderBox::getId));
+        for (PackOrderBox box : boxes) {
+            List<String> images = parseJsonImages(box.getImagesJson());
+            if (!images.isEmpty()) groups.add(buildImageGroup(boxes.size() > 1 ? "PACK_" + box.getId() : "PACK",
+                    boxes.size() > 1 ? "打包照片 · " + box.getBoxNo() : "打包照片", true, images));
+        }
+        Shipment shipment = shipmentMapper.findLatestByOrderId(orderId);
+        List<String> shipImages = shipment == null ? List.of() : parseJsonImages(shipment.getShipImages());
+        if (!shipImages.isEmpty()) groups.add(buildImageGroup("SHIP", "发货照片", true, shipImages));
 
         Map<String, Object> result = new HashMap<>();
         result.put("orderId", orderId);
@@ -1200,13 +1643,16 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void signPackage(PackageSignRequest request, Long operatorId, String operatorRole) {
+        warehouseWorkflow.requirePackageSign();
         Parcel parcel = getParcelByTrackingNo(request.getTrackingNo());
-        parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
+        int updated = parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
                 .eq(Parcel::getId, parcel.getId())
+                .eq(Parcel::getStatus, Parcel.Status.PENDING_SIGN)
                 .set(StringUtils.hasText(request.getWarehouseCode()), Parcel::getWarehouseCode, request.getWarehouseCode())
                 .set(Parcel::getSignTime, parseDateTime(request.getSignedAt(), LocalDateTime.now()))
                 // 签收后必须进入待入库，不能直接变已入库
                 .set(Parcel::getStatus, Parcel.Status.PENDING_IN));
+        if (updated == 0) throw new BusinessException(ErrorCode.PARCEL_STATUS_ERROR);
         writeLog("PACKAGE_SIGN", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
                 "包裹签收/登记完成", null, operatorId, operatorRole);
     }
@@ -1214,6 +1660,17 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AdminPackageVO createPendingSignPackage(AdminCreatePackageRequest request, Long operatorId, String operatorRole) {
+        warehouseWorkflow.requirePackageSign();
+        return registerPackage(request, Parcel.Status.PENDING_SIGN, operatorId, operatorRole);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminPackageVO createPendingInboundPackage(AdminCreatePackageRequest request, Long operatorId, String operatorRole) {
+        return registerPackage(request, Parcel.Status.PENDING_IN, operatorId, operatorRole);
+    }
+
+    private AdminPackageVO registerPackage(AdminCreatePackageRequest request, int status, Long operatorId, String operatorRole) {
         SysUser user = sysUserMapper.selectById(request.getUserId());
         if (user == null) throw new BusinessException(ErrorCode.USER_NOT_FOUND);
 
@@ -1227,7 +1684,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         parcel.setGoodsName(request.getGoodsName());
         parcel.setCarrier(request.getCarrier());
         parcel.setRemark(request.getRemark());
-        parcel.setStatus(Parcel.Status.PENDING_SIGN);
+        parcel.setStatus(status);
         parcel.setIsAbnormal(0);
         parcel.setQuantity(1);
 
@@ -1236,22 +1693,24 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         else parcel.setAgentId(0L);
 
         parcelMapper.insert(parcel);
-        writeLog("PACKAGE_CREATE_PENDING_SIGN", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
-                "管理员创建待签收包裹", null, operatorId, operatorRole);
+        boolean pendingSign = status == Parcel.Status.PENDING_SIGN;
+        writeLog(pendingSign ? "PACKAGE_CREATE_PENDING_SIGN" : "PACKAGE_CREATE_PENDING_IN",
+                "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
+                pendingSign ? "管理员创建待签收包裹" : "管理员登记待入库包裹", null, operatorId, operatorRole);
         return toPackageVO(parcel);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void confirmSign(Long parcelId, Long operatorId, String operatorRole) {
+        warehouseWorkflow.requirePackageSign();
         Parcel parcel = getParcel(parcelId);
-        if (parcel.getStatus() != Parcel.Status.PENDING_SIGN) {
-            throw new BusinessException(ErrorCode.PARCEL_STATUS_ERROR);
-        }
-        parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
+        int updated = parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
                 .eq(Parcel::getId, parcelId)
+                .eq(Parcel::getStatus, Parcel.Status.PENDING_SIGN)
                 .set(Parcel::getStatus, Parcel.Status.PENDING_IN)
                 .set(Parcel::getSignTime, LocalDateTime.now()));
+        if (updated == 0) throw new BusinessException(ErrorCode.PARCEL_STATUS_ERROR);
         writeLog("PACKAGE_CONFIRM_SIGN", "PARCEL", String.valueOf(parcelId), parcel.getTrackingNo(),
                 "包裹签收确认，状态变更为待入库", null, operatorId, operatorRole);
     }
@@ -1295,14 +1754,12 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         // 后台已入库列表拣货：必须创建或关联打包订单，不允许仅包裹级状态变化
         PackOrder order = ensureOrderForParcel(parcel, PackOrder.SourceType.ADMIN_APPLY, operatorId, operatorRole);
         PackOrderItem item = ensureOrderItem(order.getId(), parcel);
-        markItemPicked(order, item, null, operatorId, operatorRole, "包裹拣货出库");
-        if (request.getImages() != null && !request.getImages().isEmpty()) {
-            parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
-                    .eq(Parcel::getId, parcelId)
-                    .set(Parcel::getOutboundImages, JSONUtil.toJsonStr(request.getImages()))
-                    .set(StringUtils.hasText(request.getRemark()), Parcel::getOutboundRemark, request.getRemark()));
-        }
-        moveOrderToPendingPack(order, operatorId);
+        OrderPickScanRequest pickRequest = new OrderPickScanRequest();
+        pickRequest.setTrackingNo(parcel.getTrackingNo());
+        pickRequest.setImages(request.getImages());
+        pickRequest.setPickWeight(request.getPickWeight());
+        pickRequest.setRemark(request.getRemark());
+        pickScan(order.getId(), pickRequest, operatorId, operatorRole);
         writeLog("PICK_OUTBOUND", "PARCEL", String.valueOf(parcelId), parcel.getTrackingNo(),
                 "拣货出库并关联订单: " + order.getOrderNo(), request, operatorId, operatorRole);
     }
@@ -1310,10 +1767,16 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void manualOutbound(Long parcelId, OutboundRequest request, Long operatorId, String operatorRole) {
-        Parcel parcel = getParcel(parcelId);
+        Parcel parcel = lockBatchPackages(List.of(parcelId)).getFirst();
         if (parcel.getStatus() != Parcel.Status.IN_STOCK && parcel.getStatus() != Parcel.Status.PENDING_PICK) {
             throw new BusinessException(ErrorCode.PARCEL_STATUS_ERROR);
         }
+        recordManualOutbound(parcel, request, operatorId, operatorRole, true);
+    }
+
+    private void recordManualOutbound(Parcel parcel, OutboundRequest request, Long operatorId, String operatorRole,
+                                      boolean appendInternalRemark) {
+        Long parcelId = parcel.getId();
         // 释放库位
         releaseSlot(parcel.getWarehouseCode(), parcel.getShelfNo());
         String imagesJson = (request.getImages() != null && !request.getImages().isEmpty())
@@ -1321,15 +1784,26 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
                 .eq(Parcel::getId, parcelId)
                 .set(Parcel::getStatus, Parcel.Status.OUT_STOCK)
+                .set(Parcel::getShelfNo, null)
+                .set(Parcel::getRepackNo, null)
                 .set(Parcel::getOutboundType, "MANUAL")
                 .set(Parcel::getOutboundTime, LocalDateTime.now())
                 .set(Parcel::getOutboundOperator, operatorId)
                 .set(imagesJson != null, Parcel::getOutboundImages, imagesJson)
                 .set(StringUtils.hasText(request.getRemark()), Parcel::getOutboundRemark, request.getRemark())
-                .set(Parcel::getInternalRemark,
+                .set(appendInternalRemark, Parcel::getInternalRemark,
                         appendRemark(parcel.getInternalRemark(), "人工出库" + (StringUtils.hasText(request.getRemark()) ? "：" + request.getRemark() : ""))));
-        writeLog("MANUAL_OUTBOUND", "PARCEL", String.valueOf(parcelId), parcel.getTrackingNo(),
-                "人工出库，标注出库类型", request, operatorId, operatorRole);
+        if (appendInternalRemark) {
+            writeLog("MANUAL_OUTBOUND", "PARCEL", String.valueOf(parcelId), parcel.getTrackingNo(),
+                    "人工出库，标注出库类型", request, operatorId, operatorRole);
+        } else {
+            String customerName = Long.valueOf(0).equals(parcel.getUserId()) ? "无人认领"
+                    : resolveUserName(sysUserMapper.selectById(parcel.getUserId()));
+            writeLog(STOCK_REMOVE, "PARCEL", String.valueOf(parcelId), parcel.getWorkTrackingNo(), "在库包裹下架",
+                    Map.of("customerName", customerName, "warehouseCode", defaultString(parcel.getWarehouseCode(), ""),
+                            "customerId", parcel.getUserId() == null ? 0L : parcel.getUserId(), "reason", request.getRemark()),
+                    operatorId, operatorRole);
+        }
     }
 
     @Override
@@ -1373,32 +1847,154 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public ScanInboundResult scanInbound(String trackingNo, String warehouseCode, String zoneCode, String rowNo, String shelfNo,
+                                          Long operatorId, String operatorRole) {
+        return recordInbound(trackingNo, warehouseCode, zoneCode, rowNo, shelfNo, null, operatorId, operatorRole);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ScanInboundResult queueInbound(Long id, String warehouseCode, String zoneCode, String rowNo, String shelfNo, Long operatorId, String operatorRole) {
+        Parcel parcel = getParcel(id);
+        return recordInbound(parcel.getTrackingNo(), warehouseCode, zoneCode, rowNo, shelfNo, id, operatorId, operatorRole);
+    }
+
+    private ScanInboundResult recordInbound(String trackingNo, String warehouseCode, String zoneCode, String rowNo, String shelfNo,
+                                            Long expectedId, Long operatorId, String operatorRole) {
+        String code = trackingNo.strip();
+        if (!StringUtils.hasText(code) || code.chars().anyMatch(ch -> Character.isWhitespace(ch) || Character.isISOControl(ch))) {
+            throw new BusinessException("请输入有效的快递单号");
+        }
+        boolean packageSignEnabled = warehouseWorkflow.lockPackageSignEnabled();
+        Parcel previous = expectedId == null ? parcelMapper.findByWorkTrackingNo(code) : parcelMapper.findByTrackingNo(code);
+        String station = StringUtils.hasText(warehouseCode) ? warehouseCode.strip()
+                : previous == null ? "WH-A1" : defaultString(previous.getWarehouseCode(), "WH-A1");
+        if (!warehouseMapper.exists(new LambdaQueryWrapper<Warehouse>().eq(Warehouse::getCode, station)
+                .eq(Warehouse::getStatus, 1))) {
+            throw new BusinessException("请选择已启用的入库仓库");
+        }
+        boolean newParcel = previous == null && expectedId == null;
+        if (newParcel) {
+            String systemNo = "IN" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+            parcelMapper.ensureUnclaimed(code, systemNo, station);
+        }
+        Parcel parcel = parcelMapper.lockByTrackingNo(previous == null ? code : previous.getTrackingNo());
+        if (parcel == null) throw new BusinessException("该快递单号无法入库，请核对历史包裹记录");
+        if ((expectedId != null && !expectedId.equals(parcel.getId()))
+                || (!code.equalsIgnoreCase(parcel.getTrackingNo()) && !code.equalsIgnoreCase(parcel.getRepackNo()))) {
+            throw new BusinessException("包裹记录已变更，请刷新后重试");
+        }
+        if (parcel.getStatus() == Parcel.Status.IN_STOCK) {
+            return new ScanInboundResult("ALREADY_IN_STOCK", toPackageVO(parcel), null);
+        }
+        if (expectedId != null && parcel.getStatus() != Parcel.Status.PENDING_IN) {
+            return new ScanInboundResult("BLOCKED", toPackageVO(parcel), null);
+        }
+        if ((parcel.getStatus() != Parcel.Status.PENDING_SIGN && parcel.getStatus() != Parcel.Status.PENDING_IN)
+                || Integer.valueOf(1).equals(parcel.getIsAbnormal())) {
+            return new ScanInboundResult("BLOCKED", toPackageVO(parcel), null);
+        }
+
+        boolean customerSelected = StringUtils.hasText(parcel.getPreferredSlotCode());
+        String desiredSlot = customerSelected ? parcel.getPreferredSlotCode() : shelfNo;
+        String desiredZone = !customerSelected && StringUtils.hasText(zoneCode) ? zoneCode.strip() : null;
+        String desiredRow = !customerSelected && StringUtils.hasText(rowNo) ? rowNo.strip() : null;
+        boolean exact = StringUtils.hasText(desiredSlot);
+        WarehouseConfig slot = warehouseConfigMapper.selectOne(new LambdaQueryWrapper<WarehouseConfig>()
+                .eq(WarehouseConfig::getWarehouseCode, station)
+                .eq(WarehouseConfig::getStatus, 1)
+                .eq(desiredZone != null, WarehouseConfig::getZoneCode, desiredZone)
+                .eq(desiredRow != null, WarehouseConfig::getRowNo, desiredRow)
+                .eq(exact, WarehouseConfig::getFullSlotCode, exact ? desiredSlot.strip() : null)
+                .orderByAsc(WarehouseConfig::getRowNo, WarehouseConfig::getLayerNo,
+                        WarehouseConfig::getSlotNo, WarehouseConfig::getId)
+                .last("LIMIT 1 FOR UPDATE"));
+        if (slot == null) {
+            // A failed scan must not leave a newly created unclaimed parcel behind.
+            if (newParcel) org.springframework.transaction.interceptor.TransactionAspectSupport
+                    .currentTransactionStatus().setRollbackOnly();
+            String outcome = customerSelected ? "CUSTOMER_SLOT_UNAVAILABLE"
+                    : exact ? "SLOT_REQUIRED" : desiredRow != null ? "ROW_FULL" : desiredZone != null ? "ZONE_FULL" : "NO_FREE_SLOT";
+            return new ScanInboundResult(outcome, toPackageVO(parcel), null);
+        }
+
+        String reason = customerSelected ? "PREFERENCE_USED"
+                : exact ? "MANUALLY_CHOSEN" : desiredRow != null ? "ROW_ASSIGNED" : desiredZone != null ? "ZONE_ASSIGNED" : "NO_PREFERENCE";
+        warehouseConfigMapper.update(null, new LambdaUpdateWrapper<WarehouseConfig>()
+                .eq(WarehouseConfig::getId, slot.getId()).set(WarehouseConfig::getStatus, 2));
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime signedAt = packageSignEnabled && parcel.getSignTime() == null ? now : parcel.getSignTime();
+        parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
+                .eq(Parcel::getId, parcel.getId())
+                .set(Parcel::getStatus, Parcel.Status.IN_STOCK)
+                .set(Parcel::getInTime, now)
+                .set(Parcel::getInOperator, operatorId)
+                .set(signedAt != null, Parcel::getSignTime, signedAt)
+                .set(Parcel::getWarehouseCode, slot.getWarehouseCode())
+                .set(Parcel::getReceivingOrg, slot.getWarehouseName())
+                .set(Parcel::getShelfNo, slot.getFullSlotCode()));
+        parcel.setStatus(Parcel.Status.IN_STOCK);
+        parcel.setInTime(now);
+        parcel.setSignTime(signedAt);
+        parcel.setWarehouseCode(slot.getWarehouseCode());
+        parcel.setShelfNo(slot.getFullSlotCode());
+        String explanation = switch (reason) {
+            case "PREFERENCE_USED" -> "使用客户选择的库位";
+            case "ROW_ASSIGNED" -> "在指定货架内自动分配";
+            case "ZONE_ASSIGNED" -> "在指定分区内自动分配";
+            case "MANUALLY_CHOSEN" -> "工作人员选择库位";
+            default -> "客户未选库位，自动分配";
+        };
+        writeLog("PACKAGE_INBOUND", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
+                explanation + "，实际库位 " + slot.getFullSlotCode(),
+                Map.of("preferredSlotCode", defaultString(parcel.getPreferredSlotCode(), ""), "assignedSlotCode",
+                        slot.getFullSlotCode(), "allocationReason", reason, "unclaimed", Long.valueOf(0).equals(parcel.getUserId())),
+                operatorId, operatorRole);
+        return new ScanInboundResult("RECORDED", toPackageVO(parcel), reason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void inboundPackage(InboundPackageRequest request, Long operatorId, String operatorRole) {
-        Parcel parcel = getParcel(request.getParcelId());
+        Parcel parcel = parcelMapper.selectOne(new LambdaQueryWrapper<Parcel>()
+                .eq(Parcel::getId, request.getParcelId())
+                .last("FOR UPDATE"));
+        if (parcel == null) throw new BusinessException(ErrorCode.PARCEL_NOT_FOUND);
         if (parcel.getStatus() != Parcel.Status.PENDING_IN) {
             throw new BusinessException(ErrorCode.PARCEL_STATUS_ERROR);
         }
 
-        // 未手动指定库位时，按仓库配置自动分配第一个空闲库位，减少扫码入库点击步骤。
-        String warehouseCode = StringUtils.hasText(request.getWarehouseCode())
-                ? request.getWarehouseCode()
-                : defaultString(parcel.getWarehouseCode(), "WH-A1");
-        String shelfNo = StringUtils.hasText(request.getShelfNo())
-                ? request.getShelfNo()
-                : allocateFirstFreeSlot(warehouseCode);
-        request.setWarehouseCode(warehouseCode);
-        request.setShelfNo(shelfNo);
+        if (!isWorkMeasurement(request.getWeight(), 3)
+                || request.getWeight().compareTo(new BigDecimal("99999.999")) > 0) {
+            throw new BusinessException("请填写大于零的入库实重（kg，最多三位小数）");
+        }
+        if (!StringUtils.hasText(request.getWarehouseCode()) || !StringUtils.hasText(request.getShelfNo())) {
+            throw new BusinessException("请先选择仓库和库位");
+        }
+        if (java.util.stream.Stream.of(request.getLength(), request.getWidth(), request.getHeight())
+                .anyMatch(value -> value != null && !isWorkMeasurement(value, 2))) {
+            throw new BusinessException("长度、宽度和高度应为大于零的厘米数，最多两位小数");
+        }
+        if (request.getPhotos()==null) request.setPhotos(List.of());
+        requireWorkPhotos(request.getPhotos(), "请拍摄入库包裹和面单");
+        if (request.getPhotos().stream().anyMatch(photo -> !photo.matches("data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*"))) {
+            throw new BusinessException("请使用 JPEG、PNG 或 WebP 入库照片");
+        }
 
-        // 验证库位存在且空闲（或允许更新已占用的库位）
+        // 若指定了库位，验证库位存在且空闲（或允许更新已占用的库位）
+        String shelfNo = request.getShelfNo();
         if (StringUtils.hasText(shelfNo) && StringUtils.hasText(request.getWarehouseCode())) {
             WarehouseConfig slot = warehouseConfigMapper.selectOne(new LambdaQueryWrapper<WarehouseConfig>()
                     .eq(WarehouseConfig::getWarehouseCode, request.getWarehouseCode())
-                    .eq(WarehouseConfig::getFullSlotCode, shelfNo));
+                    .eq(WarehouseConfig::getFullSlotCode, shelfNo)
+                    .last("FOR UPDATE"));
             if (slot == null) {
                 throw new BusinessException("库位 " + shelfNo + " 不存在，请先在仓库配置中添加");
             }
-            if (slot.getStatus() != null && slot.getStatus() == 2 && !Boolean.TRUE.equals(request.getForceOccupy())) {
-                throw new BusinessException("库位 " + shelfNo + " 已被占用，请选择空闲库位或勾选强制覆盖");
+            boolean isCurrentSlot = shelfNo.equals(parcel.getShelfNo())
+                    && request.getWarehouseCode().equals(parcel.getWarehouseCode());
+            if (!Integer.valueOf(1).equals(slot.getStatus()) && !isCurrentSlot) {
+                throw new BusinessException("库位 " + shelfNo + " 已占用或停用，请选择空闲库位");
             }
             // 释放旧库位（如果该包裹之前已有库位）
             if (StringUtils.hasText(parcel.getShelfNo()) && StringUtils.hasText(parcel.getWarehouseCode())) {
@@ -1426,7 +2022,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 .set(StringUtils.hasText(request.getPreReportRemark()), Parcel::getRemark, request.getPreReportRemark())
                 .set(StringUtils.hasText(request.getInboundRemark()), Parcel::getInternalRemark, request.getInboundRemark()));
         writeLog("PACKAGE_INBOUND", "PARCEL", String.valueOf(request.getParcelId()), parcel.getTrackingNo(),
-                "包裹入库完成，库位: " + defaultString(shelfNo, "未分配"), request, operatorId, operatorRole);
+                "包裹入库完成，库位: " + shelfNo, Map.of("weight", request.getWeight(), "photoCount", request.getPhotos().size()), operatorId, operatorRole);
     }
 
     @Override
@@ -1443,27 +2039,13 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return warehouseConfigMapper.selectList(qw);
     }
 
-    private String allocateFirstFreeSlot(String warehouseCode) {
-        WarehouseConfig slot = warehouseConfigMapper.selectOne(new LambdaQueryWrapper<WarehouseConfig>()
-                .eq(StringUtils.hasText(warehouseCode), WarehouseConfig::getWarehouseCode, warehouseCode)
-                .eq(WarehouseConfig::getStatus, 1)
-                .orderByAsc(WarehouseConfig::getWarehouseCode)
-                .orderByAsc(WarehouseConfig::getRowNo)
-                .orderByAsc(WarehouseConfig::getLayerNo)
-                .orderByAsc(WarehouseConfig::getSlotNo)
-                .last("LIMIT 1"));
-        if (slot == null) {
-            throw new BusinessException("暂无空闲库位，请先在仓库配置中新增或释放库位");
-        }
-        return slot.getFullSlotCode();
-    }
-
     /** 释放库位（将 warehouse_config.status 置为 1=空闲） */
     private void releaseSlot(String warehouseCode, String shelfNo) {
         if (!StringUtils.hasText(warehouseCode) || !StringUtils.hasText(shelfNo)) return;
         warehouseConfigMapper.update(null, new LambdaUpdateWrapper<WarehouseConfig>()
                 .eq(WarehouseConfig::getWarehouseCode, warehouseCode)
                 .eq(WarehouseConfig::getFullSlotCode, shelfNo)
+                .eq(WarehouseConfig::getStatus, 2)
                 .set(WarehouseConfig::getStatus, 1));
     }
 
@@ -1486,34 +2068,16 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void returnPackage(PackageReturnRequest request, Long operatorId, String operatorRole) {
-        Parcel parcel = getParcel(request.getParcelId());
-        // 释放库位
-        releaseSlot(parcel.getWarehouseCode(), parcel.getShelfNo());
-        parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
-                .eq(Parcel::getId, parcel.getId())
-                .set(Parcel::getReturnType, "RETURN_TO_SENDER")
-                .set(Parcel::getInternalRemark, appendRemark(parcel.getInternalRemark(),
-                        "退件预约号: " + defaultString(request.getReservationNo(), "N/A")
-                                + "，退件地址: " + defaultString(request.getReturnAddress(), "N/A")
-                                + (StringUtils.hasText(request.getRemark()) ? "，备注: " + request.getRemark() : ""))));
-        writeLog("PACKAGE_RETURN", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
-                "包裹退件完成", request, operatorId, operatorRole);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
     public void bulkWaybillAction(BulkWaybillActionRequest request, Long operatorId, String operatorRole) {
-        List<Parcel> parcels = parcelMapper.selectBatchIds(request.getIds());
-        if (parcels.isEmpty()) {
-            return;
+        if (request.getIds() == null || request.getIds().isEmpty()) return;
+        List<Parcel> parcels = lockBatchPackages(request.getIds());
+        if ("delete".equals(request.getAction()) && parcels.stream().anyMatch(parcel ->
+                parcel.getStatus() == Parcel.Status.RETURN_PENDING || parcel.getStatus() == Parcel.Status.RESTOCK_PENDING)) {
+            throw new BusinessException("退货或回库处理中，不能删除包裹");
         }
         String action = defaultString(request.getAction(), "").toLowerCase();
         switch (request.getAction()) {
-            case "receive" -> parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
-                    .in(Parcel::getId, request.getIds())
-                    .set(Parcel::getStatus, Parcel.Status.IN_STOCK)
-                    .set(Parcel::getInTime, LocalDateTime.now()));
+            case "receive" -> throw new BusinessException("请在扫码入库页面逐件称重、拍照并确认入库");
             case "delete" -> request.getIds().forEach(parcelMapper::deleteById);
             case "print" -> parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>()
                     .in(Parcel::getId, request.getIds())
@@ -1535,14 +2099,191 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void updatePendingPackages(List<Long> ids, String field, String value, Long operatorId, String operatorRole) {
+        if (!"goodsName".equals(field) && !"internalRemark".equals(field)) {
+            throw new BusinessException("请选择可批量修改的字段");
+        }
+        List<Parcel> parcels = lockBatchPackages(ids);
+        if (parcels.stream().anyMatch(parcel -> !Integer.valueOf(Parcel.Status.PENDING_IN).equals(parcel.getStatus()))) {
+            throw new BusinessException("仅待入库包裹可批量修改，请刷新后重试");
+        }
+        for (Parcel parcel : parcels) {
+            boolean goodsName = "goodsName".equals(field);
+            String oldValue = goodsName ? parcel.getGoodsName() : parcel.getInternalRemark();
+            parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>().eq(Parcel::getId, parcel.getId())
+                    .set(goodsName, Parcel::getGoodsName, value)
+                    .set(!goodsName, Parcel::getInternalRemark, value));
+            writeLog("PACKAGE_BATCH_UPDATE", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
+                    "批量修改待入库包裹", Map.of("field", field, "before", defaultString(oldValue, ""), "after", value),
+                    operatorId, operatorRole);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void applyStockAction(StockActionRequest request, Long operatorId, String operatorRole) {
+        List<Long> ids = request.packages().stream().map(StockActionRequest.PackageTarget::id).toList();
+        if (ids.stream().distinct().count() != ids.size()) throw new BusinessException("同一包裹不能重复操作");
+        List<Parcel> parcels = lockBatchPackages(ids);
+        if (parcels.stream().anyMatch(parcel -> !Integer.valueOf(Parcel.Status.IN_STOCK).equals(parcel.getStatus()))) {
+            throw new BusinessException("部分包裹已离开在库队列，请刷新后重试");
+        }
+        boolean changesLocationOrOwner = request.customerId() != null
+                || request.packages().stream().anyMatch(item -> item.slotId() != null);
+        if (request.action() != StockActionRequest.Action.EDIT
+                && (request.action() != StockActionRequest.Action.UPDATE_DETAILS || changesLocationOrOwner)
+                && ids.stream().anyMatch(packOrderItemMapper::hasActiveOrder)) {
+            throw new BusinessException("选中包裹已关联集运订单，请在对应订单处理");
+        }
+        switch (request.action()) {
+            case REMOVE -> {
+                if (!StringUtils.hasText(request.reason())) throw new BusinessException("请填写下架去向或原因");
+                OutboundRequest outbound = new OutboundRequest();
+                outbound.setRemark(request.reason().strip());
+                for (Parcel parcel : parcels) recordManualOutbound(parcel, outbound, operatorId, operatorRole, false);
+            }
+            case MOVE -> moveStockPackages(request, parcels, operatorId, operatorRole);
+            case ASSIGN -> assignStockPackages(request, parcels, operatorId, operatorRole);
+            case EDIT -> editStockPackages(request, parcels, operatorId, operatorRole);
+            case UPDATE_DETAILS -> updateStockDetails(request, parcels, operatorId, operatorRole);
+        }
+    }
+
+    private void updateStockDetails(StockActionRequest request, List<Parcel> parcels, Long operatorId, String operatorRole) {
+        if (parcels.size() != 1) throw new BusinessException("请逐件保存包裹详情");
+        Parcel parcel = parcels.getFirst();
+        if (request.packages().getFirst().slotId() != null) moveStockPackages(request, parcels, operatorId, operatorRole);
+        if (request.customerId() != null) assignStockPackages(request, parcels, operatorId, operatorRole);
+        if (request.goodsName() != null || request.internalRemark() != null || request.inTime() != null) {
+            editStockPackages(request, parcels, operatorId, operatorRole);
+        }
+        if (request.abnormalType() != null || request.abnormalDescription() != null) {
+            if (Integer.valueOf(1).equals(parcel.getIsAbnormal())) throw new BusinessException("该包裹已标记为问题件");
+            if (!StringUtils.hasText(request.abnormalType()) || !StringUtils.hasText(request.abnormalDescription())) {
+                throw new BusinessException("请选择问题类型并填写问题描述");
+            }
+            CreateAbnormalDTO issue = new CreateAbnormalDTO();
+            issue.setParcelId(parcel.getId());
+            issue.setAbnormalType(request.abnormalType());
+            issue.setDescription(request.abnormalDescription());
+            issue.setRequireInStock(true);
+            abnormalService.create(issue, operatorId);
+        }
+    }
+
+    private void assignStockPackages(StockActionRequest request, List<Parcel> parcels, Long operatorId, String operatorRole) {
+        if (request.customerId() == null || !StringUtils.hasText(request.reason())) {
+            throw new BusinessException("请选择目标客户并填写转移原因");
+        }
+        SysUser customer = sysUserMapper.selectById(request.customerId());
+        if (customer == null || !"USER".equals(customer.getRole()) || !Integer.valueOf(1).equals(customer.getStatus())) {
+            throw new BusinessException("请选择有效的客户账号");
+        }
+        UserAgentBind binding = userAgentBindMapper.findByUserId(customer.getId());
+        String customerCode = resolveCustomerCode(customer);
+        for (Parcel parcel : parcels) {
+            parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>().eq(Parcel::getId, parcel.getId())
+                    .set(Parcel::getUserId, customer.getId()).set(Parcel::getCustomerCode, customerCode)
+                    .set(Parcel::getAgentId, binding == null ? 0L : binding.getAgentId()));
+            writeLog("STOCK_ASSIGN", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
+                    "变更在库包裹归属", Map.of("from", parcel.getUserId(), "to", customer.getId(), "reason", request.reason()),
+                    operatorId, operatorRole);
+        }
+    }
+
+    private void editStockPackages(StockActionRequest request, List<Parcel> parcels, Long operatorId, String operatorRole) {
+        if (request.goodsName() == null && request.internalRemark() == null && request.inTime() == null) {
+            throw new BusinessException("请选择要修改的字段");
+        }
+        if (request.inTime() != null && (parcels.size() != 1 || !StringUtils.hasText(request.reason())
+                || request.inTime().isAfter(LocalDateTime.now()))) {
+            throw new BusinessException("请逐件更正入库时间并填写原因，入库时间不能晚于当前时间");
+        }
+        for (Parcel parcel : parcels) {
+            Map<String, Object> changes = new HashMap<>();
+            LambdaUpdateWrapper<Parcel> update = new LambdaUpdateWrapper<Parcel>().eq(Parcel::getId, parcel.getId());
+            if (request.goodsName() != null) {
+                update.set(Parcel::getGoodsName, request.goodsName().strip());
+                changes.put("goodsName", Map.of("before", defaultString(parcel.getGoodsName(), ""), "after", request.goodsName().strip()));
+            }
+            if (request.internalRemark() != null) {
+                update.set(Parcel::getInternalRemark, request.internalRemark().strip());
+                changes.put("internalRemark", Map.of("before", defaultString(parcel.getInternalRemark(), ""), "after", request.internalRemark().strip()));
+            }
+            if (request.inTime() != null) {
+                update.set(Parcel::getInTime, request.inTime());
+                changes.put("inTime", Map.of("before", parcel.getInTime() == null ? "" : parcel.getInTime().toString(),
+                        "after", request.inTime().toString(), "reason", request.reason()));
+            }
+            parcelMapper.update(null, update);
+            writeLog("STOCK_EDIT", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
+                    "修改在库包裹资料", changes, operatorId, operatorRole);
+        }
+    }
+
+    private void moveStockPackages(StockActionRequest request, List<Parcel> parcels, Long operatorId, String operatorRole) {
+        List<Long> slotIds = request.packages().stream().map(StockActionRequest.PackageTarget::slotId).toList();
+        if (slotIds.contains(null) || slotIds.stream().distinct().count() != slotIds.size()) {
+            throw new BusinessException("请逐件选择不同的目标库位");
+        }
+        Map<Long, Long> targetIds = new HashMap<>();
+        request.packages().forEach(item -> targetIds.put(item.id(), item.slotId()));
+        Map<Long, WarehouseConfig> slots = new HashMap<>();
+        warehouseConfigMapper.selectList(new LambdaQueryWrapper<WarehouseConfig>().in(WarehouseConfig::getId, slotIds)
+                .orderByAsc(WarehouseConfig::getId).last("FOR UPDATE")).forEach(slot -> slots.put(slot.getId(), slot));
+        if (slots.size() != slotIds.size() || slots.values().stream().anyMatch(slot -> !Integer.valueOf(1).equals(slot.getStatus()))) {
+            throw new BusinessException("目标库位已占用或停用，请刷新后重选");
+        }
+        for (Parcel parcel : parcels) {
+            WarehouseConfig target = slots.get(targetIds.get(parcel.getId()));
+            boolean occupied = parcelMapper.exists(new LambdaQueryWrapper<Parcel>()
+                    .eq(Parcel::getWarehouseCode, target.getWarehouseCode()).eq(Parcel::getShelfNo, target.getFullSlotCode())
+                    .in(Parcel::getStatus, Parcel.Status.IN_STOCK, Parcel.Status.PENDING_PICK));
+            if (occupied || !warehouseMapper.exists(new LambdaQueryWrapper<Warehouse>().eq(Warehouse::getCode, target.getWarehouseCode())
+                    .eq(Warehouse::getStatus, 1))) {
+                throw new BusinessException("目标库位当前不可用，请核对仓库和占用状态");
+            }
+            warehouseConfigMapper.update(null, new LambdaUpdateWrapper<WarehouseConfig>()
+                    .eq(WarehouseConfig::getId, target.getId()).set(WarehouseConfig::getStatus, 2));
+            releaseSlot(parcel.getWarehouseCode(), parcel.getShelfNo());
+            parcelMapper.update(null, new LambdaUpdateWrapper<Parcel>().eq(Parcel::getId, parcel.getId())
+                    .set(Parcel::getWarehouseCode, target.getWarehouseCode()).set(Parcel::getReceivingOrg, target.getWarehouseName())
+                    .set(Parcel::getShelfNo, target.getFullSlotCode()));
+            writeLog("STOCK_MOVE", "PARCEL", String.valueOf(parcel.getId()), parcel.getTrackingNo(),
+                    "转移在库包裹库位", Map.of("fromWarehouse", defaultString(parcel.getWarehouseCode(), ""),
+                            "fromSlot", defaultString(parcel.getShelfNo(), ""), "toWarehouse", target.getWarehouseCode(), "toSlot", target.getFullSlotCode()),
+                    operatorId, operatorRole);
+        }
+    }
+
+    private List<Parcel> lockBatchPackages(List<Long> ids) {
+        List<Parcel> parcels = parcelMapper.selectList(new LambdaQueryWrapper<Parcel>().in(Parcel::getId, ids)
+                .orderByAsc(Parcel::getId).last("FOR UPDATE"));
+        if (parcels.size() != ids.stream().distinct().count()) {
+            throw new BusinessException("部分包裹已不存在，请刷新后重试");
+        }
+        return parcels;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void batchDeletePackages(PackageBatchDeleteRequest request, Long operatorId, String operatorRole) {
         List<Long> ids = request == null ? List.of() : request.getIds();
         if (ids == null || ids.isEmpty()) {
             throw new BusinessException("请选择要删除的包裹");
         }
-        List<Parcel> parcels = parcelMapper.selectBatchIds(ids);
-        if (parcels.isEmpty()) {
-            return;
+        List<Parcel> parcels = lockBatchPackages(ids);
+        if (parcels.stream().anyMatch(parcel -> parcel.getStatus() == Parcel.Status.RETURN_PENDING
+                || parcel.getStatus() == Parcel.Status.RESTOCK_PENDING)) {
+            throw new BusinessException("退货或回库处理中，不能删除包裹");
+        }
+        if (Boolean.TRUE.equals(request.getPendingOnly()) && parcels.stream()
+                .anyMatch(parcel -> !Integer.valueOf(Parcel.Status.PENDING_IN).equals(parcel.getStatus()))) {
+            throw new BusinessException("部分包裹已离开待入库队列，请刷新后重试");
+        }
+        if (Boolean.TRUE.equals(request.getStockOnly()) && parcels.stream()
+                .anyMatch(parcel -> !Integer.valueOf(Parcel.Status.IN_STOCK).equals(parcel.getStatus()))) {
+            throw new BusinessException("包裹已离开在库队列，请刷新后重试");
         }
         List<String> blocked = new ArrayList<>();
         for (Parcel p : parcels) {
@@ -1608,6 +2349,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 .set(Parcel::getLabelPrinted, 1));
         Long orderId = packOrderItemMapper.findLatestOrderIdByParcelId(parcelId);
         if (orderId != null) {
+            if (!getOrderForUpdate(orderId).canPrintShipmentLabel()) throw new BusinessException("确认到账后才能打印面单");
             Shipment shipment = shipmentMapper.findLatestByOrderId(orderId);
             if (shipment != null && StringUtils.hasText(shipment.getLabelUrl())) {
                 return shipment.getLabelUrl();
@@ -1638,17 +2380,33 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WarehouseConfig saveWarehouseConfig(WarehouseConfigSaveRequest request, Long operatorId, String operatorRole) {
+        lockSlotWarehouse(request.getWarehouseCode());
         WarehouseConfig config = request.getId() != null ? warehouseConfigMapper.selectById(request.getId()) : new WarehouseConfig();
         if (config == null) {
             throw new BusinessException("仓库配置不存在");
         }
+        if (config.getId() != null && !Objects.equals(config.getWarehouseCode(), request.getWarehouseCode()))
+            throw new BusinessException("库位不属于所选仓库");
+        if (config.getId() == null || !Objects.equals(defaultString(config.getZoneCode(), ""), defaultString(request.getZoneCode(), ""))) {
+            requireZone(request.getWarehouseCode(), request.getZoneCode());
+        }
+        if (!StringUtils.hasText(request.getRowNo()) || request.getLayerNo() == null || request.getLayerNo() < 1
+                || request.getSlotNo() == null || request.getSlotNo() < 1)
+            throw new BusinessException("请填写排号、正整数层号和位号");
+        request.setRowNo(request.getRowNo().strip());
+        String fullCode = buildFullSlotCode(request);
+        if (warehouseConfigMapper.exists(new LambdaQueryWrapper<WarehouseConfig>()
+                .eq(WarehouseConfig::getWarehouseCode, request.getWarehouseCode())
+                .eq(WarehouseConfig::getFullSlotCode, fullCode)
+                .ne(config.getId() != null, WarehouseConfig::getId, config.getId())))
+            throw new BusinessException("本仓库已存在库位 " + fullCode + "，请更换排号、层号或位号");
         config.setWarehouseCode(request.getWarehouseCode());
         if (StringUtils.hasText(request.getWarehouseName())) config.setWarehouseName(request.getWarehouseName());
         config.setZoneCode(request.getZoneCode());
         if (StringUtils.hasText(request.getRowNo())) config.setRowNo(request.getRowNo());
         config.setLayerNo(request.getLayerNo());
         config.setSlotNo(request.getSlotNo());
-        config.setFullSlotCode(buildFullSlotCode(request));
+        config.setFullSlotCode(fullCode);
         config.setPackFee(request.getPackFee());
         config.setMaterialFee(request.getMaterialFee());
         config.setInspectionFee(request.getInspectionFee());
@@ -1682,15 +2440,17 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         }
         List<WarehouseConfig> slots = warehouseConfigMapper.selectList(qw);
 
-        // 查询占用库位的包裹（已入库且有 shelf_no）
+        // 待退货包裹在确认寄出前也可能占用库位
         List<Parcel> inStockParcels = parcelMapper.selectList(new LambdaQueryWrapper<Parcel>()
-                .eq(Parcel::getStatus, Parcel.Status.IN_STOCK)
+                .in(Parcel::getStatus, Parcel.Status.IN_STOCK, Parcel.Status.PENDING_PICK, Parcel.Status.RETURN_PENDING)
+                .eq(StringUtils.hasText(warehouseCode), Parcel::getWarehouseCode, warehouseCode)
                 .isNotNull(Parcel::getShelfNo));
+        fillLegacyIssueDescriptions(inStockParcels);
         // slotCode -> parcel 映射
         Map<String, Parcel> slotParcelMap = new java.util.HashMap<>();
         for (Parcel p : inStockParcels) {
             if (StringUtils.hasText(p.getShelfNo())) {
-                slotParcelMap.put(p.getShelfNo(), p);
+                slotParcelMap.put(p.getWarehouseCode() + "/" + p.getShelfNo(), p);
             }
         }
         // 查询用户信息
@@ -1718,11 +2478,18 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             row.put("status", slot.getStatus());
             row.put("remark", slot.getRemark());
             // 占用情况
-            Parcel occupying = slotParcelMap.get(slot.getFullSlotCode());
+            Parcel occupying = slotParcelMap.get(slot.getWarehouseCode() + "/" + slot.getFullSlotCode());
             if (occupying != null) {
                 row.put("occupied", true);
                 row.put("parcelId", occupying.getId());
-                row.put("trackingNo", occupying.getTrackingNo());
+                row.put("userId", occupying.getUserId());
+                row.put("parcelStatus", occupying.getStatus());
+                row.put("isAbnormal", occupying.getIsAbnormal());
+                row.put("abnormalType", occupying.getAbnormalType());
+                row.put("abnormalRemark", occupying.getAbnormalRemark());
+                row.put("goodsName", occupying.getGoodsName());
+                row.put("internalRemark", occupying.getInternalRemark());
+                row.put("trackingNo", occupying.getWorkTrackingNo());
                 row.put("systemNo", occupying.getSystemNo());
                 SysUser u = userMap.get(occupying.getUserId());
                 row.put("customerName", u != null ? (u.getRealName() != null ? u.getRealName() : u.getUsername()) : "");
@@ -1742,9 +2509,14 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         String whCode = (String) body.get("warehouseCode");
         String whName = (String) body.getOrDefault("warehouseName", "");
         String zoneCode = (String) body.getOrDefault("zoneCode", "");
+        lockSlotWarehouse(whCode);
+        requireZone(whCode, zoneCode);
         String rowNo = (String) body.getOrDefault("rowNo", "");
         int layers = toInt(body.get("layers"), 1);
         int slotsPerLayer = toInt(body.get("slotsPerLayer"), 1);
+        if (!StringUtils.hasText(rowNo) || layers < 1 || layers > 20 || slotsPerLayer < 1 || slotsPerLayer > 50)
+            throw new BusinessException("请填写排号，层数为 1–20，每层位数为 1–50");
+        rowNo = rowNo.strip();
         int count = 0;
         for (int layer = 1; layer <= layers; layer++) {
             for (int slot = 1; slot <= slotsPerLayer; slot++) {
@@ -1819,6 +2591,9 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
     @Override
     public void writeOperationLog(OperationLogRequest request, Long operatorId, String operatorRole) {
+        if (STOCK_REMOVE.equalsIgnoreCase(defaultString(request.getOperationType(), "").strip())) {
+            throw new BusinessException("下架记录由下架操作生成");
+        }
         writeLog(request.getOperationType(), request.getTargetType(), request.getTargetId(), request.getTargetNo(),
                 request.getDescription(), request.getExtra(), operatorId, operatorRole);
     }
@@ -1847,14 +2622,30 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return vo;
     }
 
+    private void fillLegacyIssueDescriptions(List<Parcel> parcels) {
+        var missing = parcels.stream().filter(parcel -> Integer.valueOf(1).equals(parcel.getIsAbnormal())
+                && !StringUtils.hasText(parcel.getAbnormalRemark()) && parcel.getAbnormalTicketId() != null).toList();
+        if (missing.isEmpty()) return;
+
+        var ticketIds = missing.stream().map(Parcel::getAbnormalTicketId).distinct().toList();
+        var tickets = abnormalTicketMapper.selectBatchIds(ticketIds).stream()
+                .collect(java.util.stream.Collectors.toMap(AbnormalTicket::getId, ticket -> ticket));
+        for (Parcel parcel : missing) {
+            var ticket = tickets.get(parcel.getAbnormalTicketId());
+            if (ticket != null && parcel.getId().equals(ticket.getParcelId())) {
+                parcel.setAbnormalRemark(ticket.getDescription());
+            }
+        }
+    }
+
     private AdminPackageVO toPackageVO(Parcel parcel) {
         AdminPackageVO vo = new AdminPackageVO();
         SysUser user = parcel.getUserId() != null ? sysUserMapper.selectById(parcel.getUserId()) : null;
         vo.setId(parcel.getId());
         vo.setUserId(parcel.getUserId());
-        vo.setTrackingNo(parcel.getTrackingNo());
+        vo.setTrackingNo(parcel.getWorkTrackingNo());
         vo.setSystemNo(parcel.getSystemNo());
-        vo.setCustomerName(resolveUserName(user));
+        vo.setCustomerName(Long.valueOf(0).equals(parcel.getUserId()) ? "无主件" : resolveUserName(user));
         vo.setCustomerCode(parcel.getCustomerCode());
         vo.setCustomerLevel(parcel.getCustomerLevel());
         vo.setUserRole(user != null ? user.getRole() : null);
@@ -1863,9 +2654,13 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         vo.setGoodsType(parcel.getGoodsName());
         vo.setWarehouseCode(parcel.getWarehouseCode());
         vo.setShelfNo(parcel.getShelfNo());
+        vo.setPreferredSlotCode(parcel.getPreferredSlotCode());
         vo.setChannelWaybillNo(parcel.getChannelWaybillNo());
         vo.setStatus(parcel.getStatus());
         vo.setStatusLabel(resolveStatusLabel(parcel.getStatus()));
+        vo.setIsAbnormal(parcel.getIsAbnormal());
+        vo.setAbnormalType(parcel.getAbnormalType());
+        vo.setAbnormalRemark(parcel.getAbnormalRemark());
         vo.setReceivedWeight(parcel.getReceiveWeight());
         vo.setForecastWeight(parcel.getForecastWeight());
         vo.setRemark(parcel.getRemark());
@@ -1904,9 +2699,12 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         AdminOrderListVO vo = new AdminOrderListVO();
         SysUser user = sysUserMapper.selectById(order.getUserId());
         LogisticsChannel channel = channelMapper.selectById(order.getChannelId());
-        List<Long> parcelIds = packOrderItemMapper.findParcelIdsByOrderId(order.getId());
+        List<PackOrderItem> progress = packOrderItemMapper.selectList(new LambdaQueryWrapper<PackOrderItem>()
+                .select(PackOrderItem::getParcelId, PackOrderItem::getPickStatus)
+                .eq(PackOrderItem::getOrderId, order.getId()).orderByAsc(PackOrderItem::getId));
+        vo.setPickedCount((int) progress.stream().filter(i -> Integer.valueOf(1).equals(i.getPickStatus())).count());
+        List<Long> parcelIds = progress.stream().map(PackOrderItem::getParcelId).toList();
         Parcel firstParcel = parcelIds.isEmpty() ? null : parcelMapper.selectById(parcelIds.getFirst());
-        List<OrderPickDetailVO.PickItem> pickItems = buildPickItems(order.getId());
 
         vo.setId(order.getId());
         vo.setOrderNo(order.getOrderNo());
@@ -1928,8 +2726,9 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         vo.setReceiverPostCode(order.getReceiverPostCode());
         vo.setReceiverCountry(order.getReceiverCountry());
         vo.setChannelName(channel != null ? channel.getName() : null);
+        vo.setProviderType(channel == null ? null : channel.getProviderType());
         vo.setChannelCode(channel != null ? channel.getCode() : null);
-        vo.setPackageCount(defaultInt(order.getPackageCount(), packOrderItemMapper.countByOrderId(order.getId())));
+        vo.setPackageCount(defaultInt(order.getPackageCount(), progress.size()));
         vo.setBoxCount(defaultInt(order.getBoxCount(), 0));
         vo.setBillingMethod(order.getBillingMethod());
         vo.setPricingMethod(order.getPricingMethod());
@@ -1949,38 +2748,46 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         vo.setAdminRemark(order.getAdminRemark());
         vo.setServiceSummary(buildServiceSummary(order));
         vo.setMediaRequirement(buildMediaRequirement(order));
-        vo.setPackages(pickItems.stream().map(this::toPackageSummary).toList());
         vo.setStatus(buildOrderStatus(order));
         vo.setNextStep(buildNextStep(order));
         vo.setCreatedAt(order.getCreatedAt());
         vo.setPickTime(order.getPickTime());
         vo.setPackTime(order.getPackTime());
-        vo.setQuoteTime(order.getQuoteTime());
+        vo.setQuoteTime(order.getQuoteTime() != null ? order.getQuoteTime() : order.getQuotedAt());
         vo.setPayTime(order.getPayTime());
         vo.setShipTime(order.getShipTime());
+        vo.setBookingPending(Boolean.TRUE.equals(order.getBookingPending()));
+        if (order.canPrintShipmentLabel()) {
+            Shipment shipment = shipmentMapper.findLatestByOrderId(order.getId());
+            if (shipment != null) {
+                vo.setShippingPrepared(true);
+                vo.setInternationalNo(shipment.getInternationalNo());
+                vo.setProviderWaybillNo(shipment.getProviderWaybillNo());
+                vo.setChannelWaybillNo(shipment.getChannelWaybillNo());
+                vo.setHuomcWaybillNo(shipment.getHuomcWaybillNo());
+                vo.setCarrier(shipment.getCarrier());
+                vo.setLabelUrl(shipment.getLabelUrl());
+                vo.setShipTime(shipment.getShipTime());
+            }
+        }
         vo.setReceiveTime(order.getReceiveTime());
         return vo;
     }
 
-    private AdminOrderListVO.PackageSummary toPackageSummary(OrderPickDetailVO.PickItem item) {
-        AdminOrderListVO.PackageSummary summary = new AdminOrderListVO.PackageSummary();
-        summary.setParcelId(item.getParcelId());
-        summary.setTrackingNo(item.getTrackingNo());
-        summary.setGoodsName(item.getGoodsName());
-        summary.setWeight(item.getItemWeight());
-        summary.setShelfNo(item.getShelfNo());
-        summary.setPickStatus(item.getPickStatus());
-        return summary;
-    }
-
     private List<Integer> resolveOrderStatuses(String status) {
         return switch (status) {
+            case "PICK_PACK_QUEUE" -> List.of(PackOrder.Status.PENDING_PICK, PackOrder.Status.PENDING_PACK);
+            case "PACKED_ORDERS" -> List.of(PackOrder.Status.PENDING_QUOTE, PackOrder.Status.PENDING_PAY,
+                    PackOrder.Status.PENDING_CONFIRM, PackOrder.Status.PENDING_SHIP,
+                    PackOrder.Status.SHIPPED, PackOrder.Status.COMPLETED);
             case "PENDING_PICK" -> List.of(PackOrder.Status.PENDING_PICK);
             case "PENDING_PACK" -> List.of(PackOrder.Status.PENDING_PACK);
             case "PENDING_QUOTE" -> List.of(PackOrder.Status.PENDING_QUOTE);
             case "PENDING_PAY" -> List.of(PackOrder.Status.PENDING_PAY);
             case "PENDING_CONFIRM" -> List.of(PackOrder.Status.PENDING_CONFIRM);
-            case "PENDING_SHIP" -> List.of(PackOrder.Status.PENDING_SHIP);
+            case "PAYMENT_QUEUE" -> List.of(PackOrder.Status.PENDING_PAY, PackOrder.Status.PENDING_CONFIRM);
+            case "SHIPMENT_HISTORY" -> List.of(PackOrder.Status.SHIPPED, PackOrder.Status.COMPLETED);
+            case "PENDING_SHIP", "READY_TO_SHIP" -> List.of(PackOrder.Status.PENDING_SHIP);
             case "SHIPPED" -> List.of(PackOrder.Status.SHIPPED);
             case "COMPLETED" -> List.of(PackOrder.Status.COMPLETED);
             case "OUTBOUND" -> List.of(PackOrder.Status.OUTBOUND);
@@ -2060,10 +2867,36 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return order;
     }
 
+    private PackOrder getOrderForUpdate(Long orderId) {
+        PackOrder order = packOrderMapper.selectOne(new LambdaQueryWrapper<PackOrder>()
+                .eq(PackOrder::getId, orderId)
+                .last("FOR UPDATE"));
+        if (order == null) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        return order;
+    }
+
     private List<PackOrderItem> listOrderItems(Long orderId) {
         return packOrderItemMapper.selectList(new LambdaQueryWrapper<PackOrderItem>()
                 .eq(PackOrderItem::getOrderId, orderId)
                 .orderByAsc(PackOrderItem::getId));
+    }
+
+    private List<String> outboundPhotos(Parcel parcel) {
+        List<String> photos = parseJsonImages(parcel.getOutboundImages());
+        if (photos.isEmpty()) {
+            List<OrderPickTask> tasks = orderPickTaskMapper.selectList(new LambdaQueryWrapper<OrderPickTask>()
+                    .eq(OrderPickTask::getParcelId, parcel.getId())
+                    .eq(OrderPickTask::getPickStatus, 1)
+                    .orderByDesc(OrderPickTask::getId));
+            for (OrderPickTask task : tasks) {
+                photos.addAll(parseJsonImages(task.getImagesJson()));
+                photos.addAll(parseJsonImages(task.getCameraImagesJson()));
+                if (!photos.isEmpty()) break;
+            }
+        }
+        return photos;
     }
 
     private List<OrderPickDetailVO.PickItem> buildPickItems(Long orderId) {
@@ -2075,12 +2908,14 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             OrderPickDetailVO.PickItem v = new OrderPickDetailVO.PickItem();
             v.setItemId(item.getId());
             v.setParcelId(parcel.getId());
-            v.setTrackingNo(parcel.getTrackingNo());
+            v.setTrackingNo(parcel.getWorkTrackingNo());
             v.setGoodsName(parcel.getGoodsName());
             v.setItemWeight(item.getItemWeight() != null ? item.getItemWeight() : parcel.getReceiveWeight());
             v.setShelfNo(item.getShelfNoSnapshot() != null ? item.getShelfNoSnapshot() : parcel.getShelfNo());
             v.setRemark(parcel.getInternalRemark());
             v.setPickStatus(defaultInt(item.getPickStatus(), 0));
+            v.setPickWeight(item.getPickWeight());
+            v.setHasOutboundPhoto(v.getPickStatus() == 1 && !outboundPhotos(parcel).isEmpty());
             v.setPickedAt(item.getPickedAt());
             result.add(v);
         }
@@ -2090,6 +2925,9 @@ public class AdminOpsServiceImpl implements AdminOpsService {
 
     private List<OrderQuoteDetailVO.QuotePackageItemVO> buildQuoteItems(Long orderId) {
         List<PackOrderItem> items = listOrderItems(orderId);
+        Map<Long, String> boxNos = packOrderBoxMapper.selectList(new LambdaQueryWrapper<PackOrderBox>()
+                        .eq(PackOrderBox::getOrderId, orderId)).stream()
+                .collect(java.util.stream.Collectors.toMap(PackOrderBox::getId, PackOrderBox::getBoxNo));
         List<OrderQuoteDetailVO.QuotePackageItemVO> result = new ArrayList<>();
         LocalDateTime now = LocalDateTime.now();
         for (PackOrderItem item : items) {
@@ -2097,7 +2935,8 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             if (parcel == null || defaultInt(parcel.getDeleted(), 0) == 1) continue;
             OrderQuoteDetailVO.QuotePackageItemVO v = new OrderQuoteDetailVO.QuotePackageItemVO();
             v.setParcelId(parcel.getId());
-            v.setTrackingNo(parcel.getTrackingNo());
+            v.setTrackingNo(parcel.getWorkTrackingNo());
+            v.setPackedBoxNo(boxNos.get(item.getPackedBoxId()));
             v.setShelfNo(defaultString(parcel.getShelfNo(), item.getShelfNoSnapshot()));
             v.setInboundTime(parcel.getInTime());
             int inboundDays = parcel.getInTime() == null ? 0 : Math.max((int) java.time.Duration.between(parcel.getInTime(), now).toDays(), 0);
@@ -2114,14 +2953,17 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     }
 
     private PackOrderItem findOrderItemByTrackingNo(Long orderId, String trackingNo) {
-        List<PackOrderItem> items = listOrderItems(orderId);
-        for (PackOrderItem item : items) {
+        PackOrderItem matched = null;
+        for (PackOrderItem item : listOrderItems(orderId)) {
             Parcel parcel = parcelMapper.selectById(item.getParcelId());
-            if (parcel != null && trackingNo.equalsIgnoreCase(parcel.getTrackingNo())) {
-                return item;
+            if (parcel != null && trackingNo.strip().equalsIgnoreCase(parcel.getWorkTrackingNo())) {
+                if (matched != null) {
+                    throw new BusinessException("本订单有重复单号，请先核对包裹");
+                }
+                matched = item;
             }
         }
-        return null;
+        return matched;
     }
 
     private PackOrder ensureOrderForParcel(Parcel parcel, String sourceType, Long operatorId, String operatorRole) {
@@ -2185,6 +3027,39 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return item;
     }
 
+    private List<String> pickPhotos(OrderPickScanRequest request) {
+        List<String> photos = new ArrayList<>();
+        if (request.getImages() != null) photos.addAll(request.getImages());
+        if (request.getCameraImages() != null) photos.addAll(request.getCameraImages());
+        return photos;
+    }
+
+    private void requirePickPhotos(OrderPickScanRequest request) {
+        requireWorkPhotos(pickPhotos(request), "请拍摄当前小包裹的拆包留证照片");
+    }
+
+    private void requireWorkPhotos(List<String> photos, String missingMessage) {
+        if (photos == null || photos.isEmpty() || photos.stream().anyMatch(photo -> !StringUtils.hasText(photo))) {
+            throw new BusinessException(missingMessage);
+        }
+        if (JSONUtil.toJsonStr(photos).getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 50_000) {
+            throw new BusinessException("照片过大，请压缩后重试");
+        }
+    }
+
+    private void validatePickWeight(BigDecimal weight) {
+        if (!isWorkMeasurement(weight, 3)) {
+            throw new BusinessException("请填写大于零的复称重量（kg，最多三位小数）");
+        }
+    }
+
+    private boolean isWorkMeasurement(BigDecimal value, int decimalPlaces) {
+        if (value == null || value.signum() <= 0) return false;
+        BigDecimal normalized = value.stripTrailingZeros();
+        return normalized.scale() <= decimalPlaces
+                && normalized.precision() - normalized.scale() <= 10 - decimalPlaces;
+    }
+
     private void markItemPicked(PackOrder order, PackOrderItem item, OrderPickScanRequest request, Long operatorId, String operatorRole, String logDesc) {
         Parcel parcel = getParcel(item.getParcelId());
         item.setPickStatus(1);
@@ -2192,6 +3067,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         item.setPickedBy(operatorId);
         item.setShelfNoSnapshot(parcel.getShelfNo());
         item.setItemWeight(parcel.getReceiveWeight());
+        item.setPickWeight(request.getPickWeight());
         packOrderItemMapper.updateById(item);
 
         releaseSlot(parcel.getWarehouseCode(), parcel.getShelfNo());
@@ -2201,6 +3077,8 @@ public class AdminOpsServiceImpl implements AdminOpsService {
                 .set(Parcel::getOutboundType, "PICK")
                 .set(Parcel::getOutboundTime, LocalDateTime.now())
                 .set(Parcel::getOutboundOperator, operatorId)
+                .set(Parcel::getOutboundImages, JSONUtil.toJsonStr(pickPhotos(request)))
+                .set(StringUtils.hasText(request.getRemark()), Parcel::getOutboundRemark, request.getRemark())
                 .set(Parcel::getShelfNo, null));
         updatePickTaskPicked(order.getId(), parcel, item, request, operatorId);
         Map<String, Object> extra = null;
@@ -2284,7 +3162,8 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     }
 
     private boolean allItemsPicked(Long orderId) {
-        return listOrderItems(orderId).stream().allMatch(i -> defaultInt(i.getPickStatus(), 0) == 1);
+        List<PackOrderItem> items = listOrderItems(orderId);
+        return !items.isEmpty() && items.stream().allMatch(i -> defaultInt(i.getPickStatus(), 0) == 1);
     }
 
     private void moveOrderToPendingPack(PackOrder order, Long operatorId) {
@@ -2311,15 +3190,6 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return val == null ? fallback : val;
     }
 
-    private String appendUnique(String existing, String value) {
-        if (!StringUtils.hasText(value)) return existing;
-        if (!StringUtils.hasText(existing)) return value;
-        for (String item : existing.split(" / ")) {
-            if (value.equals(item)) return existing;
-        }
-        return existing + " / " + value;
-    }
-
     private BigDecimal calcVolumeM3(BigDecimal l, BigDecimal w, BigDecimal h) {
         if (l == null || w == null || h == null) return BigDecimal.ZERO;
         return l.multiply(w).multiply(h).divide(new BigDecimal("1000000"), 5, RoundingMode.HALF_UP);
@@ -2344,7 +3214,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
     }
 
     private Parcel getParcelByTrackingNo(String trackingNo) {
-        Parcel parcel = parcelMapper.findByTrackingNo(trackingNo);
+        Parcel parcel = parcelMapper.findByWorkTrackingNo(trackingNo);
         if (parcel == null) {
             throw new BusinessException(ErrorCode.PARCEL_NOT_FOUND);
         }
@@ -2409,6 +3279,17 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return LocalDateTime.parse(raw, DATE_TIME_FMT);
     }
 
+    private void lockSlotWarehouse(String code) {
+        if (!StringUtils.hasText(code) || warehouseMapper.selectOne(new LambdaQueryWrapper<Warehouse>()
+                .eq(Warehouse::getCode, code).last("FOR UPDATE")) == null)
+            throw new BusinessException("请选择有效仓库");
+    }
+
+    private void requireZone(String warehouse, String zone) {
+        if (!StringUtils.hasText(zone) || !warehouseConfigMapper.zones(warehouse).contains(zone))
+            throw new BusinessException("请先创建并选择本仓库的分区");
+    }
+
     private String buildFullSlotCode(WarehouseConfigSaveRequest request) {
         // 格式：排号-层-位，如 A1-3-5
         String rowPart = StringUtils.hasText(request.getRowNo()) ? request.getRowNo()
@@ -2416,13 +3297,22 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return rowPart + "-" + request.getLayerNo() + "-" + request.getSlotNo();
     }
 
-    private BoxSpec getEnabledBoxSpec(Long id) {
+    private BoxSpec getEnabledBoxSpec(Long id, String warehouseCode) {
         if (id == null) return null;
         BoxSpec spec = boxSpecMapper.selectById(id);
-        if (spec == null || defaultInt(spec.getDeleted(), 0) == 1 || defaultInt(spec.getEnabled(), 0) != 1) {
+        if (spec == null || (StringUtils.hasText(spec.getWarehouseCode()) && !spec.getWarehouseCode().equals(warehouseCode)) || defaultInt(spec.getDeleted(), 0) == 1 || defaultInt(spec.getEnabled(), 0) != 1) {
             throw new BusinessException("箱子型号不可用");
         }
         return spec;
+    }
+
+    private void checkPackageLimits(LogisticsChannel channel, ShippingRoute route, BigDecimal weight, BigDecimal... dimensions) {
+        if (route.getWeightLimit()!=null && route.getWeightLimit().signum()>0 && weight.compareTo(route.getWeightLimit())>0
+                || channel.getMinWeightKg()!=null && weight.compareTo(channel.getMinWeightKg())<0)
+            throw new BusinessException("封箱实重不符合线路重量限制");
+        if (channel.getLongestSideCm()!=null && channel.getLongestSideCm().signum()>0)
+            for (var size : dimensions) if (size==null || size.compareTo(channel.getLongestSideCm())>0)
+                throw new BusinessException("请核对封箱尺寸与线路最长边限制");
     }
 
     private ShippingRoute getEnabledRoute(Long id) {
@@ -2434,10 +3324,10 @@ public class AdminOpsServiceImpl implements AdminOpsService {
         return route;
     }
 
-    private PackServiceFee getEnabledPackServiceFee(Long id) {
+    private PackServiceFee getEnabledPackServiceFee(Long id, String warehouseCode) {
         if (id == null) return null;
         PackServiceFee fee = packServiceFeeMapper.selectById(id);
-        if (fee == null || defaultInt(fee.getDeleted(), 0) == 1 || defaultInt(fee.getEnabled(), 0) != 1) {
+        if (fee == null || "MATERIAL".equals(fee.getCategory()) || (StringUtils.hasText(fee.getWarehouseCode()) && !fee.getWarehouseCode().equals(warehouseCode)) || defaultInt(fee.getDeleted(), 0) == 1 || defaultInt(fee.getEnabled(), 0) != 1) {
             throw new BusinessException("打包服务费配置不可用");
         }
         return fee;
@@ -2483,7 +3373,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             BigDecimal s = defaultDecimal(r.getStartWeight());
             BigDecimal e = defaultDecimal(r.getEndWeight());
             if (billingWeight.compareTo(s) >= 0 && billingWeight.compareTo(e) <= 0) {
-                return defaultDecimal(r.getPrice());
+                return defaultDecimal(r.getPrice()).max(defaultDecimal(route.getMinimumFee()));
             }
         }
         int fw = route.getFirstWeightGram() == null ? 0 : route.getFirstWeightGram();
@@ -2495,7 +3385,7 @@ public class AdminOpsServiceImpl implements AdminOpsService {
             BigDecimal steps = extraGram.divide(new BigDecimal(ag), 0, RoundingMode.CEILING);
             fee = fee.add(steps.multiply(defaultDecimal(route.getAdditionalPrice())));
         }
-        return fee;
+        return fee.max(defaultDecimal(route.getMinimumFee()));
     }
 
     private BigDecimal calcInsuranceFee(InsuranceConfig cfg, BigDecimal baseAmount) {

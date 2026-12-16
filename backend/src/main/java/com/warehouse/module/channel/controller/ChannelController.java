@@ -19,7 +19,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/admin/channel")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('MODULE_SHIPPING')")
 public class ChannelController {
 
     private final ChannelService channelService;

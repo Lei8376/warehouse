@@ -5,34 +5,32 @@ import com.warehouse.module.address.dto.AddressDTO;
 import com.warehouse.module.address.entity.ReceiverAddress;
 import com.warehouse.module.address.mapper.ReceiverAddressMapper;
 import com.warehouse.module.address.service.AddressService;
+import com.warehouse.module.address.service.RecipientPhone;
+import com.warehouse.module.dict.mapper.SysDictMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
 public class AddressServiceImpl implements AddressService {
 
     private final ReceiverAddressMapper addressMapper;
+    private final SysDictMapper dictMapper;
 
     private static final int MAX_ADDRESS_COUNT = 20;
 
     @Override
     public List<ReceiverAddress> listByUser(Long userId) {
-        if (userId == null) {
-            throw new BusinessException("未登录");
-        }
         return addressMapper.findByUserId(userId);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ReceiverAddress add(Long userId, AddressDTO dto) {
-        if (userId == null) {
-            throw new BusinessException("未登录");
-        }
         long count = addressMapper.findByUserId(userId).size();
         if (count >= MAX_ADDRESS_COUNT) {
             throw new BusinessException("地址簿最多保存 " + MAX_ADDRESS_COUNT + " 条记录");
@@ -48,9 +46,6 @@ public class AddressServiceImpl implements AddressService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ReceiverAddress update(Long userId, Long addressId, AddressDTO dto) {
-        if (userId == null) {
-            throw new BusinessException("未登录");
-        }
         ReceiverAddress addr = getAndCheckOwner(userId, addressId);
         if (resolveDefaultFlag(dto.getIsDefault()) == 1) {
             addressMapper.clearDefault(userId);
@@ -63,9 +58,6 @@ public class AddressServiceImpl implements AddressService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long userId, Long addressId) {
-        if (userId == null) {
-            throw new BusinessException("未登录");
-        }
         ReceiverAddress addr = getAndCheckOwner(userId, addressId);
         addr.setDeleted(1);
         addressMapper.updateById(addr);
@@ -74,9 +66,6 @@ public class AddressServiceImpl implements AddressService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void setDefault(Long userId, Long addressId) {
-        if (userId == null) {
-            throw new BusinessException("未登录");
-        }
         ReceiverAddress addr = getAndCheckOwner(userId, addressId);
         addressMapper.clearDefault(userId);
         addr.setIsDefault(1);
@@ -84,17 +73,11 @@ public class AddressServiceImpl implements AddressService {
     }
 
     private ReceiverAddress getAndCheckOwner(Long userId, Long addressId) {
-        if (userId == null) {
-            throw new BusinessException("未登录");
-        }
-        if (addressId == null) {
-            throw new BusinessException("地址不存在");
-        }
         ReceiverAddress addr = addressMapper.selectById(addressId);
-        if (addr == null || Integer.valueOf(1).equals(addr.getDeleted())) {
+        if (addr == null || addr.getDeleted() == 1) {
             throw new BusinessException("地址不存在");
         }
-        if (addr.getUserId() == null || !addr.getUserId().equals(userId)) {
+        if (!addr.getUserId().equals(userId)) {
             throw new BusinessException("无权操作他人地址");
         }
         return addr;
@@ -108,21 +91,41 @@ public class AddressServiceImpl implements AddressService {
     }
 
     private void fillEntity(ReceiverAddress addr, AddressDTO dto) {
-        addr.setAlias(dto.getAlias());
-        addr.setName(dto.getName());
-        addr.setCompany(dto.getCompany());
-        addr.setLinker(dto.getLinker() != null ? dto.getLinker() : dto.getName());
-        addr.setMobile(dto.getMobile());
-        addr.setPhone(dto.getPhone());
-        addr.setEmail(dto.getEmail());
-        addr.setNation(dto.getNation());
-        addr.setProvince(dto.getProvince());
-        addr.setCity(dto.getCity());
-        addr.setCounty(dto.getCounty());
-        addr.setAddress(dto.getAddress());
-        addr.setPostCode(dto.getPostCode());
-        addr.setTaxId(dto.getTaxId());
+        String mobile = RecipientPhone.normalize(dto.getMobile());
+        String phone = RecipientPhone.normalize(dto.getPhone());
+        if (mobile == null && phone == null
+                || (trim(dto.getMobile()) != null && mobile == null)
+                || (trim(dto.getPhone()) != null && phone == null)) {
+            throw new BusinessException("请填写有效的收件电话，支持区号和国际前缀 +");
+        }
+        String country = dto.getNation().strip().toUpperCase(Locale.ROOT);
+        if (!country.matches("[A-Z]{2}")) {
+            throw new BusinessException("国家代码须为两位字母，例如 US 或 GB");
+        }
+
+        if (!country.equalsIgnoreCase(addr.getNation()) && !dictMapper.hasCountry(country)) {
+            throw new BusinessException("请选择已配置的收件国家或地区");
+        }
+
+        addr.setAlias(trim(dto.getAlias()));
+        addr.setName(dto.getName().strip());
+        addr.setCompany(trim(dto.getCompany()));
+        addr.setLinker(trim(dto.getLinker()));
+        addr.setMobile(mobile != null ? mobile : "");
+        addr.setPhone(phone != null ? phone : "");
+        addr.setEmail(trim(dto.getEmail()));
+        addr.setNation(country);
+        addr.setProvince(dto.getProvince() == null ? "" : dto.getProvince().strip());
+        addr.setCity(dto.getCity().strip());
+        addr.setCounty(trim(dto.getCounty()));
+        addr.setAddress(dto.getAddress().strip());
+        addr.setPostCode(dto.getPostCode() == null ? "" : dto.getPostCode().strip());
+        addr.setTaxId(trim(dto.getTaxId()));
         addr.setIsDefault(resolveDefaultFlag(dto.getIsDefault()));
+    }
+
+    private String trim(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     private Integer resolveDefaultFlag(Object raw) {

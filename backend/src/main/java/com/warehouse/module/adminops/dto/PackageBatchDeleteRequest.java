@@ -11,4 +11,6 @@ public class PackageBatchDeleteRequest {
     private List<Long> ids;
     private String reason;
     private Boolean force;
+    private Boolean pendingOnly;
+    private Boolean stockOnly;
 }

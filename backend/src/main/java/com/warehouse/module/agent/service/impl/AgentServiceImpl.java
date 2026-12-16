@@ -44,8 +44,11 @@ public class AgentServiceImpl implements AgentService {
     @Override
     @Transactional
     public AgentVO createAgent(Long userId, RegisterAgentDTO dto) {
-        SysUser user = sysUserMapper.selectById(userId);
+        SysUser user = sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>().eq(SysUser::getId, userId).last("FOR UPDATE"));
         if (user == null) throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+        if (!"USER".equals(user.getRole()) && !"AGENT".equals(user.getRole())) {
+            throw new BusinessException("只有客户或货代账号可以绑定货代身份");
+        }
 
         Agent existing = agentMapper.findByUserId(userId);
         if (existing != null) throw new BusinessException("该用户已经是货代");

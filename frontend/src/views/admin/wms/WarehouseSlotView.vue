@@ -276,8 +276,9 @@
 </template>
 
 <script setup lang="ts">
+import { confirmDeletion } from '@/utils/confirmDeletion'
 import { ref, computed, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { adminOpsApi } from '@/api/adminOps'
 
 interface Slot {
@@ -424,7 +425,7 @@ function openSlotDetail(slot: Slot) {
 async function deleteSlot(slot: Slot) {
   if (slot.occupied) { ElMessage.warning('库位有货物，无法删除'); return }
   try {
-    await ElMessageBox.confirm(`确认删除库位 ${slot.fullSlotCode}？`, '删除库位', { type: 'warning' })
+    await confirmDeletion(`库位「${slot.fullSlotCode}」`)
     await adminOpsApi.deleteWarehouseConfig(slot.id)
     ElMessage.success('已删除')
     detailDialog.value = false

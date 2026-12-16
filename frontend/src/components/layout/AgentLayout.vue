@@ -39,7 +39,7 @@
             <p class="text-[10px] text-slate-500">货代</p>
           </div>
         </div>
-        <button @click="handleLogout"
+        <button @click="authStore.logout"
           class="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-red-400 hover:bg-slate-700 transition-all">
           <span class="material-symbols-outlined text-lg">logout</span>退出登录
         </button>
@@ -73,8 +73,4 @@ function isActive(path: string) {
   return route.path === path || route.path.startsWith(path + '/')
 }
 
-async function handleLogout() {
-  authStore.logout()
-  router.push('/login')
-}
 </script>

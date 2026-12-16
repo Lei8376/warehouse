@@ -1,5 +1,6 @@
 package com.warehouse.integration.huomc;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 
@@ -39,6 +40,9 @@ public class HuoMcOrderResponse {
         /** 末端渠道运单号（如中邮、顺丰的真实运单号） */
         private String channelHawbCode;
         /** 包裹列表 */
+        @JsonAlias({"HMCHawbCode", "hMCHawbCode"})
+        private String hmcHawbCode;
+        @JsonAlias({"Packages", "packages"})
         private List<PackageInfo> packagesList;
     }
 
@@ -70,8 +74,10 @@ public class HuoMcOrderResponse {
         private String trackTime;
         private String trackArea;
         private String trackContent;
-        private String TrackStatus;
-        private String TrackStatusCode;
+        @JsonAlias("TrackStatus")
+        private String trackStatus;
+        @JsonAlias("TrackStatusCode")
+        private String trackStatusCode;
     }
 
     /**
@@ -93,7 +99,7 @@ public class HuoMcOrderResponse {
         private String chargeUnit;          // 计费单位（KG）
         private Integer volumeCoefficient;  // 体积系数
         private String formula;             // 计费公式说明
-        private Integer chargeVolumeRate;
+        private java.math.BigDecimal chargeVolumeRate;
     }
 
     @Data

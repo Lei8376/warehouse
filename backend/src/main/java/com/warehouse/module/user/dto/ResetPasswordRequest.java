@@ -10,7 +10,7 @@ import lombok.Data;
 public class ResetPasswordRequest {
 
     @NotBlank(message = "新密码不能为空")
-    @Size(min = 6, message = "密码至少 6 位")
+    @Size(min = 8, max = 72, message = "密码至少 8 个字符，最多 72 个字节")
     @Schema(description = "新密码")
     private String newPassword;
 }

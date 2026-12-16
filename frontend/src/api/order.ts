@@ -1,16 +1,31 @@
 import request from './request'
 
+export interface CustomerDeclarationItem {
+  cnName: string
+  enName: string
+  quantity: string
+  unitPrice: string
+  declaredUnitPrice: string
+  material?: string
+  usage?: string
+  brand?: string
+  hsCode?: string
+  batteryDescription?: string
+  isBattery: boolean
+  isMagnet: boolean
+  isLiquid: boolean
+  isPowder: boolean
+}
+
 export interface CreateOrderPayload {
   parcelIds: number[]
-  channelId?: number
-  receiverName?: string
-  receiverPhone?: string
-  receiverPassport?: string
-  receiverPostCode?: string
-  receiverCountry?: string
-  receiverProvince?: string
-  receiverCity?: string
-  receiverAddress?: string
+  addressId: number
+  channelId: number
+  declaration: {
+    invoiceCurrencyCode: string
+    declaredInvoiceCurrencyCode: string
+    parcels: { parcelId: number; items: CustomerDeclarationItem[] }[]
+  }
   declaredValue?: number
   remark?: string
   svcRemovePackage?: boolean
@@ -30,28 +45,17 @@ export const orderApi = {
   /** 提交打包申请（创建订单，初始状态为待拣货） POST /user/order/create */
   create: (data: CreateOrderPayload) => request.post('/user/order/create', data),
 
-  /** 模拟支付 POST /user/order/{orderId}/pay */
+  shippingOptions: (country: string) => request.get('/user/order/shipping-options', { params: { country } }),
+
+  wechatPayEnabled: () => request.get('/user/order/wechat-pay-enabled'),
   pay: (orderId: number) => request.post(`/user/order/${orderId}/pay`),
+  refreshPayment: (orderId: number) => request.post(`/user/order/${orderId}/pay/refresh`),
+  closePayment: (orderId: number) => request.post(`/user/order/${orderId}/pay/close`),
 
   /** 取消订单 POST /user/order/{orderId}/cancel */
-  cancel: (orderId: number) => request.post(`/user/order/${orderId}/cancel`),
 
   /** 预估运费 GET /user/order/estimate */
   estimateFreight: (channelId: number, parcelId: number) =>
     request.get('/user/order/estimate', { params: { channelId, parcelId } }),
 
-  // ---- 管理员操作（对齐 /admin/wms）----
-  /** 查待发货（打包中）包裹列表 */
-  pendingShipment: () => request.get('/admin/wms/parcels', { params: { status: 2, size: 50 } }),
-
-  /** 分配国际运单（发货）POST /admin/wms/assign-shipment */
-  assignShipment: (data: { orderId: number; internationalNo?: string; carrier?: string; estimatedArrival?: string }) =>
-    request.post('/admin/wms/assign-shipment', data),
-
-  /** 触发货满舱自动下单（留空 internationalNo，后端自动调用货满舱接口）*/
-  createHuomcOrder: (orderId: number) =>
-    request.post('/admin/wms/assign-shipment', { orderId }),
-
-  /** 管理员查订单列表（复用包裹列表） */
-  adminList: (params?: object) => request.get('/admin/wms/parcels', { params }),
 }

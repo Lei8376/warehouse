@@ -2,6 +2,7 @@ package com.warehouse.module.adminops.vo;
 
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -9,6 +10,8 @@ import java.util.List;
 public class OrderPickDetailVO {
     private Long orderId;
     private String orderNo;
+    private boolean singleBox;
+    private boolean packPhotoRequired;
     private Long userId;
     private String customerCode;
     private String warehouseCode;
@@ -26,9 +29,11 @@ public class OrderPickDetailVO {
         private String trackingNo;
         private String goodsName;
         private Object itemWeight;
+        private BigDecimal pickWeight;
         private String shelfNo;
         private String remark;
         private Integer pickStatus;
+        private boolean hasOutboundPhoto;
         private LocalDateTime pickedAt;
     }
 }

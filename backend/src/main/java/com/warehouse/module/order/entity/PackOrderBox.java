@@ -18,6 +18,14 @@ public class PackOrderBox {
     private Long orderId;
     private String boxNo;
     private String trackingNo;
+    private BigDecimal sealedWeight;
+    private BigDecimal sealedLengthCm;
+    private BigDecimal sealedWidthCm;
+    private BigDecimal sealedHeightCm;
+    private String carrierTrackNo;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String carrierLabelUrl;
+    private LocalDateTime dispatchedAt;
     private Long boxSpecId;
     private Long routeId;
     private Long serviceFeeId;

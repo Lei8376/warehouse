@@ -1,7 +1,3 @@
-<!--
-  ⚠️ 已废弃页面：当前路由不再使用该文件（/user/address 已统一指向 AddressBookView.vue）。
-  为避免字段口径不一致导致误修复，请不要在此文件继续做业务改动；后续可统一清理删除。
--->
 <template>
   <div class="p-10 max-w-4xl mx-auto animate-[fadeIn_0.3s_ease]">
     <header class="page-header flex items-start justify-between">

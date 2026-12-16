@@ -2,6 +2,8 @@ package com.warehouse.common;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
@@ -30,6 +32,7 @@ public class GlobalExceptionHandler {
         String message = e.getBindingResult().getFieldErrors()
                 .stream()
                 .map(FieldError::getDefaultMessage)
+                .distinct()
                 .collect(Collectors.joining("; "));
         log.warn("参数校验失败: {}", message);
         return Result.fail(ErrorCode.BAD_REQUEST.getCode(), message);
@@ -41,8 +44,15 @@ public class GlobalExceptionHandler {
         String message = e.getBindingResult().getFieldErrors()
                 .stream()
                 .map(FieldError::getDefaultMessage)
+                .distinct()
                 .collect(Collectors.joining("; "));
         return Result.fail(ErrorCode.BAD_REQUEST.getCode(), message);
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Result<Void> handleInvalidInput(Exception e) {
+        return Result.fail(ErrorCode.BAD_REQUEST.getCode(), "提交的数据格式不正确，请检查数字、日期和必填字段");
     }
 
     @ExceptionHandler(AccessDeniedException.class)

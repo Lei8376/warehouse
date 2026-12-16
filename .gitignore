@@ -31,3 +31,9 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Local artifacts (never commit)
+exports/
+*.log
+run-logs/
+.DS_Store

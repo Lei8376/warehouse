@@ -3,6 +3,8 @@ package com.warehouse.integration.provider;
 import lombok.Builder;
 import lombok.Data;
 
+import java.util.List;
+
 /**
  * 物流供应商下单结果（统一数据结构）
  * 屏蔽各供应商 API 的差异，向上层业务层提供统一视图
@@ -28,4 +30,10 @@ public class ShipmentResult {
 
     /** 供应商类型标识（如 HUOMC / CHINA_POST） */
     private String providerType;
+
+    private String huomcWaybillNo;
+    private List<BoxShipping> boxes;
+
+    public record BoxShipping(String boxNo, String trackNo, String labelUrl) {}
+
 }

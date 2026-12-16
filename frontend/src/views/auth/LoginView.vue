@@ -60,7 +60,7 @@
               <label class="text-xs font-bold text-on-surface-variant ml-1">用户名</label>
               <div class="relative group">
                 <span class="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-outline group-focus-within:text-primary transition-colors text-xl">person</span>
-                <input v-model="form.username" type="text" placeholder="请输入您的账号"
+                <input v-model="form.username" type="text" autocomplete="username" maxlength="50" placeholder="请输入您的账号"
                   class="w-full pl-12 pr-4 py-3.5 bg-surface-container-high border-none rounded-xl text-sm
                          focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
                          transition-all placeholder:text-outline outline-none" />
@@ -70,7 +70,7 @@
               <label class="text-xs font-bold text-on-surface-variant ml-1">密码</label>
               <div class="relative group">
                 <span class="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-outline group-focus-within:text-primary transition-colors text-xl">lock</span>
-                <input v-model="form.password" :type="showPwd ? 'text' : 'password'" placeholder="请输入密码"
+                <input v-model="form.password" :type="showPwd ? 'text' : 'password'" autocomplete="current-password" maxlength="72" placeholder="请输入密码"
                   class="w-full pl-12 pr-12 py-3.5 bg-surface-container-high border-none rounded-xl text-sm
                          focus:ring-2 focus:ring-primary/20 focus:bg-surface-container-lowest
                          transition-all placeholder:text-outline outline-none" />
@@ -112,16 +112,21 @@ const showPwd = ref(false)
 const form = ref({ username: '', password: '' })
 
 async function handleLogin() {
+  if (loading.value) return
   if (!form.value.username || !form.value.password) {
     ElMessage.warning('请填写用户名和密码')
+    return
+  }
+  if (new TextEncoder().encode(form.value.password).length > 72) {
+    ElMessage.warning('密码最多 72 字节，中文和表情占多个字节')
     return
   }
   loading.value = true
   try {
     // 跳转由 store 统一处理
     await authStore.login({ username: form.value.username, password: form.value.password })
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || e?.message || '用户名或密码错误')
+  } catch {
+    // 请求层已经显示失败原因。
   } finally {
     loading.value = false
   }

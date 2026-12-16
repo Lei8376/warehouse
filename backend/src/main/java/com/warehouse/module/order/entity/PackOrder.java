@@ -18,12 +18,18 @@ public class PackOrder {
     private Long csUserId;
     private Long agentId;
     private Long channelId;
+    private String huomcShipmentDetails;
+    private String customerShippingDeclaration;
     private String warehouseCode;
     private String receiverName;
     private String receiverPhone;
     private String receiverPassport;
     private String receiverPostCode;
     private String receiverCountry;
+    private Long receiverAddressId;
+    private String receiverProvince;
+    private String receiverCity;
+    private String receiverDistrict;
     private String receiverAddress;
     private Integer packageCount;
     private Integer boxCount;
@@ -80,6 +86,13 @@ public class PackOrder {
     private BigDecimal quoteAmount;
     private BigDecimal finalAmount;
     private Integer payStatus;
+    private Boolean bookingPending;
+
+    public boolean canPrintShipmentLabel() {
+        return Integer.valueOf(PayStatus.PAID).equals(payStatus) && status != null
+                && (status == Status.PENDING_SHIP || status == Status.SHIPPED || status == Status.COMPLETED);
+    }
+
     private LocalDateTime payTime;
     private String payTransactionId;
     private LocalDateTime packTime;
@@ -123,6 +136,7 @@ public class PackOrder {
     public static class SourceType {
         public static final String USER_APPLY = "USER_APPLY";
         public static final String ADMIN_APPLY = "ADMIN_APPLY";
+        public static final String ADMIN_BATCH_PICK = "ADMIN_BATCH_PICK";
         public static final String MANUAL_CREATE = "MANUAL_CREATE";
     }
 }

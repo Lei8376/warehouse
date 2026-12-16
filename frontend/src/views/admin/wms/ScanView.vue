@@ -347,8 +347,8 @@ async function searchUsers() {
   }
   userSearching.value = true
   try {
-    const res = await request.get('/admin/user/list', { params: { current: 1, size: 8, keyword } })
-    userResults.value = res.data?.records || []
+    const res = await request.get('/admin/user/customers', { params: { current: 1, size: 8, keyword } })
+    userResults.value = res.data || []
     if (!userResults.value.length) ElMessage.info('未找到匹配客户')
   } catch {
     ElMessage.error('搜索失败，请重试')

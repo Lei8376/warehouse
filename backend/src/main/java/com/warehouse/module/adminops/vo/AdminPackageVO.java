@@ -20,8 +20,12 @@ public class AdminPackageVO {
     private String goodsType;
     private String warehouseCode;
     private String shelfNo;
+    private String preferredSlotCode;
     private String channelWaybillNo;
     private Integer status;
+    private Integer isAbnormal;
+    private String abnormalType;
+    private String abnormalRemark;
     private String statusLabel;
     private BigDecimal receivedWeight;
     private BigDecimal forecastWeight;
@@ -38,5 +42,4 @@ public class AdminPackageVO {
     private String deliveryMode;
     private String carrier;
     private String goodsName;
-    private String inboundImages;
 }

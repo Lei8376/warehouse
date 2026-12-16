@@ -1,12 +1,13 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi, type LoginParams, type LoginResult } from '@/api/auth'
+import { accountApi } from '@/api/account'
 import router from '@/router'
+import { adminHome } from '@/companyAccess'
 
 export const useAuthStore = defineStore('auth', () => {
-  const userInfo = ref<LoginResult | null>(
-    JSON.parse(localStorage.getItem('user_info') || 'null'),
-  )
+  const userInfo = ref<LoginResult | null>(null)
+  for (const key of ['access_token', 'refresh_token', 'user_info']) localStorage.removeItem(key)
 
   const isLoggedIn = computed(() => !!userInfo.value)
   const role = computed(() => userInfo.value?.role || '')
@@ -15,17 +16,12 @@ export const useAuthStore = defineStore('auth', () => {
   const isUser = computed(() => role.value === 'USER')
 
   async function login(params: LoginParams) {
-    clearAuth()
-    const res = await authApi.login(params)
-    const data = (res as any).data
+    const { data } = await authApi.login(params)
     userInfo.value = data
-    localStorage.setItem('access_token', data.accessToken)
-    localStorage.setItem('refresh_token', data.refreshToken)
-    localStorage.setItem('user_info', JSON.stringify(data))
 
     // 根据角色跳转不同后台
-    if (data.role === 'ADMIN') {
-      router.push('/admin/package-inbound')
+    if (data.role === 'ADMIN' || data.role === 'COMPANY_STAFF') {
+      router.push(adminHome(data.modules))
     } else if (data.role === 'AGENT') {
       router.push('/agent/dashboard')
     } else {
@@ -36,18 +32,27 @@ export const useAuthStore = defineStore('auth', () => {
   async function logout() {
     try {
       await authApi.logout()
-    } finally {
-      clearAuth()
-      router.push('/login')
+    } catch {
+      return
     }
+    clearAuth()
+    router.replace('/login')
+  }
+
+  async function verifySession() {
+    const { data } = await accountApi.access()
+    userInfo.value = data
+    return data
+  }
+
+  function updateName(realName: string) {
+    if (!userInfo.value) return
+    userInfo.value = { ...userInfo.value, realName }
   }
 
   function clearAuth() {
     userInfo.value = null
-    localStorage.removeItem('access_token')
-    localStorage.removeItem('refresh_token')
-    localStorage.removeItem('user_info')
   }
 
-  return { userInfo, isLoggedIn, role, isAdmin, isAgent, isUser, login, logout, clearAuth }
+  return { userInfo, isLoggedIn, role, isAdmin, isAgent, isUser, login, logout, updateName, verifySession, clearAuth }
 })

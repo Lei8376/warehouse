@@ -11,6 +11,11 @@ public class Warehouse {
 
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String senderName;
+    private String senderPhone;
+    private String senderAddress;
+    private String senderPostCode;
+
 
     private String code;
     private String name;

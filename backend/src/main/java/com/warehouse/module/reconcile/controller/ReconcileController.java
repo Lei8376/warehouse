@@ -22,7 +22,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/admin/reconcile")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('MODULE_FINANCE')")
 public class ReconcileController {
 
     private final ReconcileService reconcileService;

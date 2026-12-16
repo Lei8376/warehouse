@@ -7,8 +7,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -86,10 +86,7 @@ public class HuoMcApiService {
     public String getLabelUrl(String shipperHawbCode) {
         String url = config.getBaseUrl() + PRINT_LABEL;
 
-        Map<String, Object> body = new HashMap<>();
-        body.put("shipperHawbCode", shipperHawbCode);
-
-        String responseBody = doPost(url, body);
+        String responseBody = doPost(url, List.of(shipperHawbCode));
         try {
             Map<String, Object> resp = objectMapper.readValue(responseBody,
                     new TypeReference<Map<String, Object>>() {});
@@ -98,7 +95,9 @@ public class HuoMcApiService {
                 throw new RuntimeException("货满舱获取面单失败: " + resp.get("msg"));
             }
 
-            String labelUrl = String.valueOf(resp.get("data"));
+            if (!(resp.get("data") instanceof String labelUrl) || labelUrl.isBlank()) {
+                throw new RuntimeException("货满舱尚未返回面单链接");
+            }
             log.info("货满舱面单获取成功，单号：{}，URL：{}", shipperHawbCode, labelUrl);
             return labelUrl;
 
@@ -106,6 +105,26 @@ public class HuoMcApiService {
             throw e;
         } catch (Exception e) {
             throw new RuntimeException("解析货满舱面单响应失败: " + e.getMessage(), e);
+        }
+    }
+
+    public HuoMcOrderResponse.CreateOrderData queryTrackNo(String reference) {
+        try {
+            String response = doPost(config.getBaseUrl() + "/api/Service/QueryTrackNo", List.of(reference));
+            var envelope = objectMapper.readTree(response);
+            if (!envelope.path("success").asBoolean(false)) {
+                String message = envelope.path("msg").asText();
+                if (("单号[" + reference + "]不存在").equals(message)) return null;
+                throw new RuntimeException("货满舱查号失败: " + message);
+            }
+            if (!envelope.path("data").isArray()) throw new RuntimeException("货满舱查号响应格式异常");
+            for (var row : envelope.path("data")) {
+                var result = objectMapper.treeToValue(row, HuoMcOrderResponse.CreateOrderData.class);
+                if (reference.equals(result.getShipperHawbCode())) return result;
+            }
+            return null;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new RuntimeException("无法读取货满舱查号响应", e);
         }
     }
 
@@ -142,10 +161,7 @@ public class HuoMcApiService {
     public List<HuoMcOrderResponse.TrackingData> queryTracking(List<String> shipperHawbCodes) {
         String url = config.getBaseUrl() + QUERY_TRACK;
 
-        Map<String, Object> body = new HashMap<>();
-        body.put("shipperHawbCode", shipperHawbCodes);
-
-        String responseBody = doPost(url, body);
+        String responseBody = doPost(url, shipperHawbCodes);
         try {
             Map<String, Object> resp = objectMapper.readValue(responseBody,
                     new TypeReference<Map<String, Object>>() {});
@@ -222,11 +238,21 @@ public class HuoMcApiService {
 
     // ======================== HTTP 工具方法 ========================
 
+    private RestTemplate client() {
+        var http = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofMillis(config.getConnectTimeout()))
+                .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
+                .build();
+        var factory = new JdkClientHttpRequestFactory(http);
+        factory.setReadTimeout(java.time.Duration.ofMillis(config.getReadTimeout()));
+        return new RestTemplate(factory);
+    }
+
     private String doPost(String url, Object body) {
         try {
-            RestTemplate restTemplate = new RestTemplate();
+            RestTemplate restTemplate = client();
             HttpHeaders headers = buildHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setContentType(new MediaType("application", "json", java.nio.charset.StandardCharsets.UTF_8));
 
             String jsonBody = objectMapper.writeValueAsString(body);
             HttpEntity<String> entity = new HttpEntity<>(jsonBody, headers);
@@ -246,7 +272,7 @@ public class HuoMcApiService {
 
     private String doGet(String url) {
         try {
-            RestTemplate restTemplate = new RestTemplate();
+            RestTemplate restTemplate = client();
             HttpHeaders headers = buildHeaders();
             HttpEntity<Void> entity = new HttpEntity<>(headers);
 
@@ -266,18 +292,18 @@ public class HuoMcApiService {
     /**
      * 构建请求头
      * 官方文档规定每次请求须携带：
-     *   TokenID:   货满舱平台分配的 Token ID
-     *   Timestamp: 当前秒级时间戳
-     *   Sign:      MD5(MD5(AccessToken)+Timestamp) 大写
+     *   HMC-TokenID:   货满舱平台分配的 Token ID
+     *   HMC-Timestamp: 当前秒级时间戳
+     *   HMC-Sign:      MD5(MD5(AccessToken)+Timestamp) 大写
      */
     private HttpHeaders buildHeaders() {
         long timestamp = HuoMcSignUtil.currentTimestamp();
         String sign = HuoMcSignUtil.sign(config.getAccessToken(), timestamp);
 
         HttpHeaders headers = new HttpHeaders();
-        headers.set("TokenID", config.getTokenId());
-        headers.set("Timestamp", String.valueOf(timestamp));
-        headers.set("Sign", sign);
+        headers.set("HMC-TokenID", config.getTokenId());
+        headers.set("HMC-Timestamp", String.valueOf(timestamp));
+        headers.set("HMC-Sign", sign);
         return headers;
     }
 }

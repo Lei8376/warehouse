@@ -82,7 +82,7 @@ VALUES
 -- -----------------------------------------------------
 -- 4. 操作日志表
 -- -----------------------------------------------------
-CREATE TABLE IF NOT EXISTS operation_log (
+CREATE TABLE operation_log (
     id                BIGINT       AUTO_INCREMENT PRIMARY KEY,
     operation_type    VARCHAR(64)  NOT NULL COMMENT '操作类型',
     target_type       VARCHAR(64)  NOT NULL COMMENT '目标类型',

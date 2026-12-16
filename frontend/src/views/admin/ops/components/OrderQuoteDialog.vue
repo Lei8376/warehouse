@@ -1,32 +1,145 @@
 <template>
-  <el-dialog :model-value="visible" width="90vw" @close="emit('update:visible', false)" destroy-on-close>
-    <template #header>
-      <span class="font-bold">订单报价：{{ detail?.orderNo || '-' }}</span>
-    </template>
-    <div class="space-y-4 overflow-y-auto" style="max-height: calc(100vh - 160px);">
+  <el-dialog :model-value="visible" :title="'订单报价 · ' + (detail?.orderNo || '集运订单')" width="min(1220px, 94vw)" top="4vh"
+    :show-close="!submitting" :close-on-click-modal="false" :close-on-press-escape="!submitting" @close="emit('update:visible', false)" destroy-on-close>
+    <div class="quote-body">
       <template v-if="loading">
         <div class="py-20 text-center">加载报价信息中...</div>
       </template>
       <template v-else-if="detail">
-      <section class="bg-surface-container rounded-xl p-3">
-        <p class="text-sm font-bold mb-2">收货信息</p>
-        <div class="grid grid-cols-2 gap-2 text-sm">
-          <p>姓名：{{ detail?.receiverName || '-' }}</p>
-          <p>电话：{{ detail?.receiverPhone || '-' }}</p>
-          <p>邮编：{{ detail?.receiverPostCode || '-' }}</p>
-          <p>护照：{{ detail?.receiverPassport || '-' }}</p>
-          <p class="col-span-2">地址：{{ detail?.receiverAddress || '-' }}</p>
-        </div>
-      </section>
+        <details class="quote-recipient quote-fold">
+          <summary>
+            <strong>{{ detail.receiverName || '收件人待补充' }}</strong>
+            <span>{{ destination || '目的地待补充' }}</span>
+            <span v-if="shipmentDetails.postCode">邮编 {{ shipmentDetails.postCode }}</span>
+            <span class="quote-recipient-link">收货详情</span>
+          </summary>
+          <div class="quote-recipient-detail">
+            <span>联系电话 {{ detail.receiverPhone || '—' }}</span>
+            <span v-if="detail.receiverPassport">护照 {{ detail.receiverPassport }}</span>
+            <span>详细地址 {{ detail.receiverAddress || '—' }}</span>
+          </div>
+        </details>
 
-      <section>
-        <p class="text-sm font-bold mb-2">包裹信息</p>
+        <div class="quote-grid">
+          <div class="quote-main">
+            <section class="quote-card">
+          <label for="quote-shipping-channel" class="block text-sm">发货渠道</label>
+          <select id="quote-shipping-channel" v-model="channelId" class="input-field mt-1 w-full max-w-md" :disabled="detail.customerDeclarationConfirmed">
+            <option :value="undefined">请选择启用的发货渠道</option>
+            <option v-for="channel in detail.channels || []" :key="channel.id" :value="channel.id">
+              {{ channel.name }}{{ channel.providerType === 'HUOMC' ? ' · 货满舱' : '' }}
+            </option>
+          </select>
+            </section>
+
+            <section class="quote-card quote-boxes">
+              <div class="quote-section-heading">
+                <h3>成品箱 <span>{{ detail.boxes?.length || 0 }} 箱</span></h3>
+                <el-radio-group v-model="billingMethod">
+                  <el-radio-button label="PACKAGE">按箱计费</el-radio-button>
+                  <el-radio-button label="ORDER" :disabled="(detail.boxes?.length || 0) > 1">按订单计费</el-radio-button>
+                </el-radio-group>
+              </div>
+              <el-table :data="detail.boxes || []">
+                <el-table-column label="箱号" min-width="100">
+                  <template #default="{ row, $index }">
+                    <el-tooltip :content="row.boxNo || '暂无完整箱号'">
+                      <el-button link type="primary" :aria-label="'查看第 ' + ($index + 1) + ' 箱详情'" @click="editBox($index)">第 {{ $index + 1 }} 箱</el-button>
+                    </el-tooltip>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="actualWeight" label="实重 kg" min-width="95" />
+                <el-table-column label="尺寸 cm" min-width="135">
+                  <template #default="{ row }">{{ [row.lengthCm, row.widthCm, row.heightCm].every(v => Number(v) > 0) ? [row.lengthCm, row.widthCm, row.heightCm].join(' × ') : '—' }}</template>
+                </el-table-column>
+                <el-table-column prop="billingWeight" label="计费重 kg" min-width="105" />
+                <el-table-column label="运费（元）" min-width="140">
+                  <template #default="{ row, $index }">
+                    <el-input-number v-model="row.routeFee" class="quote-freight-input"
+                      :aria-label="'第 ' + ($index + 1) + ' 箱运费'" :min="0" :precision="2"
+                      :controls="false" :value-on-clear="null" placeholder="0.00" :disabled="submitting"
+                      @focus="selectOnFocus" />
+                  </template>
+                </el-table-column>
+              </el-table>
+            </section>
+            <details class="quote-fold quote-fees quote-extra">
+              <summary>附加费用</summary>
+              <div class="quote-fee-inputs">
+                <label v-for="[key, label] in boxFeeFields" :key="key">{{ label }}
+                  <el-input-number v-model="boxFeeModels[key]" :min="0" :precision="2" :controls="false"
+                    :value-on-clear="null" placeholder="0.00" @focus="selectOnFocus" />
+                </label>
+                <label v-for="[key, label] in extraFeeFields" :key="key">{{ label }}
+                  <el-input-number v-model="form[key]" :min="0" :precision="2" :controls="false"
+                    :value-on-clear="null" placeholder="0.00" @focus="selectOnFocus" />
+                </label>
+              </div>
+              <el-button class="my-2" @click="addCustomFee">添加自定义费用</el-button>
+        <el-table v-if="form.customFees.length" :data="form.customFees" border>
+          <el-table-column prop="feeName" label="名称" min-width="140">
+            <template #default="{ row }"><el-input v-model="row.feeName" placeholder="名称" /></template>
+          </el-table-column>
+          <el-table-column prop="feeNameEn" label="名称(英文)" min-width="180">
+            <template #default="{ row }"><el-input v-model="row.feeNameEn" placeholder="名称(英文)" /></template>
+          </el-table-column>
+          <el-table-column prop="amount" label="费用" min-width="120">
+            <template #default="{ row }"><el-input-number v-model="row.amount" :min="0" :precision="2"
+              :value-on-clear="null" placeholder="0.00" @focus="selectOnFocus" /></template>
+          </el-table-column>
+          <el-table-column label="操作" min-width="140">
+            <template #default="{ $index }">
+              <div class="flex gap-1">
+                
+                <el-button size="small" type="danger" plain @click="removeCustomFee($index)">删除</el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+              <label class="block">报价备注 <el-input v-model="form.quoteRemark" type="textarea" :rows="2" /></label>
+            </details>
+        <details v-if="detail.customerDeclarationConfirmed" class="quote-fold">
+          <summary>商品申报 <span>{{ shipmentDetails.items.length }} 条 · {{ shipmentDetails.invoiceCurrencyCode }}</span></summary>
+          <p class="text-sm text-on-surface-variant">
+            申请时提交的商品申报 · {{ shipmentDetails.invoiceCurrencyCode }}
+            <span v-if="shipmentDetails.declaredInvoiceCurrencyCode"> · 出口申报 {{ shipmentDetails.declaredInvoiceCurrencyCode }}</span>
+          </p>
+          <el-table :data="shipmentDetails.items" border>
+            <el-table-column type="expand">
+              <template #default="{ row }">
+                <div class="grid gap-2 break-words px-4 text-sm sm:grid-cols-2">
+                  <span>材质　{{ row.material || '—' }}</span>
+                  <span>用途　{{ row.usage || '—' }}</span>
+                  <span>品牌　{{ row.brand || '—' }}</span>
+                  <span>海关编码　{{ row.hsCode || '—' }}</span>
+                  <span v-if="row.isBattery">电池描述　{{ row.batteryDescription || '—' }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="boxNo" label="成品箱" min-width="155" />
+            <el-table-column label="特殊属性" min-width="115">
+              <template #default="{ row }">
+                {{ [row.isBattery && '带电', row.isMagnet && '带磁', row.isLiquid && '液体', row.isPowder && '粉末'].filter(Boolean).join('、') || '—' }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="cnName" label="中文品名" min-width="125" />
+            <el-table-column prop="enName" label="英文品名" min-width="125" />
+            <el-table-column prop="quantity" label="数量" min-width="80" />
+            <el-table-column prop="unitPrice" label="申报单价" min-width="110" />
+            <el-table-column prop="declaredUnitPrice" label="出口申报单价" min-width="130" />
+          </el-table>
+          <p class="text-sm text-on-surface-variant">确认到账后自动生成货满舱面单，请在发货页打印。</p>
+        </details>
+        <HuomcDeclarationFields v-else-if="isHuomc" v-model="shipmentDetails" :address-locked="detail.customerAddressConfirmed" :boxes="(detail.boxes || []).map((box: { boxNo: string }) => box.boxNo)" />
+      <details class="quote-fold">
+        <summary>原小包裹 <span>{{ detail.items?.length || 0 }} 件</span></summary>
         <el-table :data="detail?.items || []" border :summary-method="packageSummary" show-summary>
           <el-table-column prop="trackingNo" label="包裹单号" min-width="160" />
           <el-table-column prop="shelfNo" label="货位" min-width="100" />
           <el-table-column label="入库时间" min-width="160">
             <template #default="{ row }">{{ formatDate(row.inboundTime) }}</template>
           </el-table-column>
+          <el-table-column v-if="(detail?.boxes?.length || 0) > 1" prop="packedBoxNo" label="所属成品箱" min-width="145" />
           <el-table-column prop="inboundDays" label="入库天数" min-width="100" />
           <el-table-column prop="inspectionStatus" label="验货状态" min-width="100" />
           <el-table-column prop="inspectionInfo" label="验货信息" min-width="120" />
@@ -35,121 +148,46 @@
             <template #default="{ row }">{{ money(row.storageFee) }}</template>
           </el-table-column>
         </el-table>
-      </section>
+      </details>
 
-      <section>
-        <div class="flex items-center justify-between mb-2">
-          <p class="text-sm font-bold">打包信息</p>
-          <el-button size="small" @click="addBox">添加件包</el-button>
-        </div>
-        <el-radio-group v-model="billingMethod" class="mb-2">
-          <el-radio-button label="PACKAGE">件包计费</el-radio-button>
-          <el-radio-button label="ORDER">订单计费</el-radio-button>
-        </el-radio-group>
-        <el-table :data="detail?.boxes || []" border>
-          <el-table-column prop="boxNo" label="打包单号" min-width="120" />
-          <el-table-column prop="actualWeight" label="实重(kg)" min-width="90" />
-          <el-table-column prop="weight" label="重量(kg)" min-width="90" />
-          <el-table-column prop="volumeM3" label="体积(m³)" min-width="90" />
-          <el-table-column prop="volumeWeight" label="体积重(kg)" min-width="100" />
-          <el-table-column prop="billingWeight" label="计费重(kg)" min-width="100" />
-          <el-table-column prop="density" label="密度" min-width="90" />
-          <el-table-column prop="routeName" label="路线名称" min-width="120" />
-          <el-table-column prop="serviceOption" label="服务选项" min-width="100" />
-          <el-table-column prop="customFee" label="自定义费用" min-width="100" />
-          <el-table-column prop="routeFee" label="路线费用" min-width="100" />
-          <el-table-column prop="operationFee" label="操作费" min-width="90" />
-          <el-table-column prop="boxFee" label="箱子费" min-width="90" />
-          <el-table-column prop="totalAmount" label="件包总价" min-width="100" />
-          <el-table-column label="操作" min-width="80" fixed="right">
-            <template #default="{ $index }">
-              <el-button size="small" @click="editBox($index)">修改</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </section>
 
-      <section class="space-y-2">
-        <p class="text-sm font-bold">报价信息</p>
-        <div class="grid grid-cols-4 gap-3">
-          <div class="space-y-1">
-            <p class="text-xs text-outline">件包总价</p>
-            <el-input :model-value="money(detail?.packageTotalAmount)" readonly />
           </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">偏远地区附加费</p>
-            <el-input-number v-model="form.remoteFee" :min="0" :precision="2" class="w-full" />
-          </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">超重附加费</p>
-            <el-input-number v-model="form.overweightFee" :min="0" :precision="2" class="w-full" />
-          </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">超长附加费</p>
-            <el-input-number v-model="form.oversizeFee" :min="0" :precision="2" class="w-full" />
-          </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">附加费</p>
-            <el-input-number v-model="form.extraFee" :min="0" :precision="2" class="w-full" />
-          </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">仓储费</p>
-            <el-input-number v-model="form.storageFee" :min="0" :precision="2" class="w-full" />
-          </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">验货费用</p>
-            <el-input-number v-model="form.inspectionFee" :min="0" :precision="2" class="w-full" />
-          </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">订单总价</p>
-            <el-input :model-value="money(totalAmount)" readonly />
-          </div>
-          <div class="space-y-1">
-            <p class="text-xs text-outline">实际报价</p>
-            <el-input-number v-model="form.actualQuoteAmount" :min="0" :precision="2" class="w-full" @change="actualQuoteTouched = true" />
-          </div>
-        </div>
 
-        <el-table :data="form.customFees" border>
-          <el-table-column prop="feeName" label="名称" min-width="140">
-            <template #default="{ row }"><el-input v-model="row.feeName" placeholder="名称" /></template>
-          </el-table-column>
-          <el-table-column prop="feeNameEn" label="名称(英文)" min-width="180">
-            <template #default="{ row }"><el-input v-model="row.feeNameEn" placeholder="名称(英文)" /></template>
-          </el-table-column>
-          <el-table-column prop="amount" label="费用" min-width="120">
-            <template #default="{ row }"><el-input-number v-model="row.amount" :min="0" :precision="2" /></template>
-          </el-table-column>
-          <el-table-column label="增加/删除" min-width="140">
-            <template #default="{ $index }">
-              <div class="flex gap-1">
-                <el-button size="small" @click="addCustomFee">增加</el-button>
-                <el-button size="small" type="danger" plain @click="removeCustomFee($index)">删除</el-button>
+          <aside class="quote-card quote-pricing">
+            <h3>报价</h3>
+            <dl class="quote-charges">
+              <div><dt>线路运费</dt><dd>¥{{ money(feeTotals.routeFee) }}</dd></div>
+              <div v-for="(item, idx) in feeBreakdown" :key="idx" class="quote-charge-item">
+                <dt>{{ item.label }}</dt><dd>¥{{ money(item.amount) }}</dd>
               </div>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div class="space-y-1">
-          <p class="text-xs text-outline">报价备注</p>
-          <el-input v-model="form.quoteRemark" type="textarea" :rows="2" />
+              <div class="quote-charges-subtotal">
+                <dt>{{ feeBreakdown.length ? '附加费用小计' : '附加费用' }}</dt><dd>¥{{ money(additionalFees) }}</dd>
+              </div>
+            </dl>
+            <div class="quote-amount" role="status" aria-live="polite">
+              <span>客户应付（CNY）</span>
+              <strong>¥{{ money(totalAmount) }}</strong>
+            </div>
+            <p class="quote-note">{{ isHuomc ? '确认报价后等待客户付款，到账后生成货满舱面单。' : '确认报价后等待客户付款。' }}</p>
+          </aside>
         </div>
-      </section>
+
       </template>
       <template v-else>
         <div class="py-20 text-center text-outline">暂无报价数据</div>
       </template>
     </div>
     <template #footer>
-      <el-button @click="emit('update:visible', false)">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="loading || !detail" @click="confirmQuote">确定报价</el-button>
+      <el-button :disabled="submitting" @click="emit('update:visible', false)">稍后报价</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="loading || !detail" @click="confirmQuote">确认报价</el-button>
     </template>
   </el-dialog>
-  <el-dialog v-model="boxEditVisible" title="修改件包信息" width="980px">
+  <el-dialog v-model="boxEditVisible" title="修改件包信息" width="min(980px, 94vw)">
     <div class="space-y-4">
       <div class="text-sm font-semibold">件包单号：{{ boxEdit.boxNo || '-' }}</div>
       <div class="space-y-1">
         <label class="text-sm font-medium">使用线路 <span class="text-error">*</span></label>
-        <el-select v-model="boxEdit.routeId" clearable placeholder="请选择使用线路" class="w-full" @change="recalcBoxEdit">
+        <el-select v-model="boxEdit.routeId" :disabled="!!detail?.linkedRouteId" clearable placeholder="请选择使用线路" class="w-full" @change="recalcBoxEdit">
           <el-option v-for="x in options.routes" :key="x.id" :label="x.routeName" :value="x.id" />
         </el-select>
       </div>
@@ -157,21 +195,21 @@
       <div class="space-y-2">
         <div class="flex items-center justify-between">
           <label class="text-sm font-medium">箱子信息</label>
-          <el-button size="small" @click="addBoxItem">新建箱子信息</el-button>
+          <el-button v-if="!boxEdit.id" size="small" @click="addBoxItem">新建箱子信息</el-button>
         </div>
         <div class="grid grid-cols-12 gap-2 text-xs text-outline">
           <div class="col-span-3">重量(KG)</div>
           <div class="col-span-2">长(CM)</div>
           <div class="col-span-2">宽(CM)</div>
           <div class="col-span-2">高(CM)</div>
-          <div class="col-span-3 text-center">删除</div>
+          <div v-if="!boxEdit.id" class="col-span-3 text-center">删除</div>
         </div>
         <div v-for="(it, idx) in boxEdit.boxItems || []" :key="idx" class="grid grid-cols-12 gap-2">
           <el-input-number v-model="it.weight" class="col-span-3 !w-full" :min="0" :precision="3" @change="recalcLocalTotal" />
           <el-input-number v-model="it.lengthCm" class="col-span-2 !w-full" :min="0" :precision="2" @change="recalcLocalTotal" />
           <el-input-number v-model="it.widthCm" class="col-span-2 !w-full" :min="0" :precision="2" @change="recalcLocalTotal" />
           <el-input-number v-model="it.heightCm" class="col-span-2 !w-full" :min="0" :precision="2" @change="recalcLocalTotal" />
-          <div class="col-span-3 flex justify-center">
+          <div v-if="!boxEdit.id" class="col-span-3 flex justify-center">
             <el-button size="small" type="danger" plain @click="removeBoxItem(Number(idx))">删除</el-button>
           </div>
         </div>
@@ -183,9 +221,12 @@
           <el-upload action="#" :auto-upload="false" :show-file-list="false" :on-change="onBoxImageChange">
             <el-button size="small">上传图片</el-button>
           </el-upload>
-          <el-button size="small" disabled>摄像头拍照</el-button>
-          <el-button size="small" @click="previewBoxImages">查看图片</el-button>
           <span class="text-xs text-outline">图片 {{ (boxEdit.images || []).length }} 张</span>
+        </div>
+        <div v-if="boxEdit.images?.length" class="flex flex-wrap gap-2">
+          <el-image v-for="(photo, index) in boxEdit.images" :key="index" :src="photo" :initial-index="Number(index)"
+            :preview-src-list="boxEdit.images" preview-teleported fit="cover" class="h-16 w-20 rounded-md"
+            :alt="'封箱照片 ' + (Number(index) + 1)" />
         </div>
       </div>
 
@@ -226,8 +267,8 @@
           <el-input-number v-model="boxEdit.operationFee" class="!w-full" :min="0" :precision="2" @change="recalcLocalTotal" />
         </div>
         <div class="space-y-1">
-          <label class="text-xs text-outline">路线费用</label>
-          <el-input-number v-model="boxEdit.routeFee" class="!w-full" :min="0" :precision="2" @change="recalcLocalTotal" />
+          <label for="quote-box-freight" class="text-sm font-semibold">运费</label>
+          <el-input-number id="quote-box-freight" v-model="boxEdit.routeFee" class="!w-full" :min="0" :precision="2" @change="recalcLocalTotal" />
         </div>
         <div class="space-y-1">
           <label class="text-xs text-outline">保险费</label>
@@ -256,13 +297,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { adminOpsApi } from '@/api/adminOps'
+import HuomcDeclarationFields from './HuomcDeclarationFields.vue'
+import { declarationPayload, initDeclaration } from './huomcDeclaration'
 
 const props = defineProps<{ visible: boolean; orderId?: number }>()
 const emit = defineEmits<{ (e: 'update:visible', v: boolean): void; (e: 'done'): void }>()
 const detail = ref<any>(null)
+const channelId = ref<number>()
+const shipmentDetails = ref(initDeclaration())
+const isHuomc = computed(() => detail.value?.channels?.find((channel: { id: number }) => channel.id === channelId.value)?.providerType === 'HUOMC')
 const loading = ref(false)
 const submitting = ref(false)
 const billingMethod = ref<'PACKAGE' | 'ORDER'>('PACKAGE')
@@ -270,41 +316,99 @@ const options = ref<any>({ boxSpecs: [], routes: [], packServiceFees: [], insura
 const boxEditVisible = ref(false)
 const boxEdit = ref<any>({})
 const editingBoxIndex = ref<number>(-1)
-const actualQuoteTouched = ref(false)
 const form = ref<any>({
-  remoteFee: 0, overweightFee: 0, oversizeFee: 0, extraFee: 0, storageFee: 0, inspectionFee: 0, quoteRemark: '',
-  actualQuoteAmount: 0,
+  remoteFee: null, overweightFee: null, oversizeFee: null, extraFee: null, storageFee: null, inspectionFee: null, quoteRemark: '',
   customFees: [],
 })
 
 function resetQuoteState() {
   detail.value = null
+  channelId.value = undefined
+  shipmentDetails.value = initDeclaration()
   form.value = {
-    remoteFee: 0,
-    overweightFee: 0,
-    oversizeFee: 0,
-    extraFee: 0,
-    storageFee: 0,
-    inspectionFee: 0,
+    remoteFee: null,
+    overweightFee: null,
+    oversizeFee: null,
+    extraFee: null,
+    storageFee: null,
+    inspectionFee: null,
     quoteRemark: '',
-    actualQuoteAmount: 0,
-    customFees: [],
+      customFees: [],
   }
   billingMethod.value = 'PACKAGE'
-  actualQuoteTouched.value = false
 }
 
-const totalAmount = computed(() => {
-  const base = Number(detail.value?.packageTotalAmount || 0)
-  const add =
-    Number(form.value.remoteFee || 0) +
-    Number(form.value.overweightFee || 0) +
-    Number(form.value.oversizeFee || 0) +
-    Number(form.value.extraFee || 0) +
-    Number(form.value.storageFee || 0) +
-    Number(form.value.inspectionFee || 0) +
-    (form.value.customFees || []).reduce((s: number, x: any) => s + Number(x.amount || 0), 0)
-  return base + add
+const destination = computed(() => [...new Set([shipmentDetails.value.countryCode,
+  shipmentDetails.value.province, shipmentDetails.value.city].filter(Boolean))].join(' · '))
+const boxFeeKeys = ['routeFee', 'boxFee', 'operationFee', 'insuranceFee', 'customFee'] as const
+const boxFeeFields = [
+  ['boxFee', '箱费'], ['operationFee', '打包服务费'], ['insuranceFee', '保险费'], ['customFee', '箱内其他费用'],
+] as const
+
+function cents(amount: unknown) {
+  return Math.round(Number(amount || 0) * 100)
+}
+
+function feeOrNull(v: unknown) {
+  const n = Number(v || 0)
+  return n > 0 ? n : null
+}
+
+function selectOnFocus(event: FocusEvent) {
+  (event.target as HTMLInputElement | null)?.select()
+}
+
+const feeTotals = computed(() => {
+  const totals = { routeFee: 0, boxFee: 0, operationFee: 0, insuranceFee: 0, customFee: 0 }
+  for (const box of detail.value?.boxes || []) {
+    for (const key of boxFeeKeys) totals[key] += cents(box[key])
+  }
+  for (const key of boxFeeKeys) totals[key] /= 100
+  return totals
+})
+function distributeBoxFee(key: 'boxFee' | 'operationFee' | 'insuranceFee' | 'customFee', total: number) {
+  const boxes = detail.value?.boxes || []
+  if (!boxes.length) return
+  const totalCents = Math.round(total * 100)
+  const base = Math.floor(totalCents / boxes.length)
+  const remainder = totalCents - base * boxes.length
+  boxes.forEach((box: any, i: number) => { box[key] = (base + (i < remainder ? 1 : 0)) / 100 })
+}
+const boxFeeModels = reactive(Object.fromEntries(boxFeeFields.map(([key]) => [key, computed({
+  get: () => feeTotals.value[key] > 0 ? feeTotals.value[key] : null,
+  set: (v: number | null) => distributeBoxFee(key, v ?? 0),
+})])))
+const additionalFees = computed(() => (
+  cents(feeTotals.value.boxFee) + cents(feeTotals.value.operationFee)
+  + cents(feeTotals.value.insuranceFee) + cents(feeTotals.value.customFee)
+  + cents(orderFees.value)
+) / 100)
+const extraFeeFields = [
+  ['remoteFee', '偏远附加费'], ['overweightFee', '超重附加费'], ['oversizeFee', '超长附加费'],
+  ['extraFee', '其他附加费'], ['storageFee', '仓储费'], ['inspectionFee', '验货费'],
+] as const
+
+const orderFees = computed(() => (
+  extraFeeFields.reduce((sum, [key]) => sum + cents(form.value[key]), 0)
+  + form.value.customFees.reduce((sum: number, fee: { amount: number }) => sum + cents(fee.amount), 0)
+) / 100)
+const totalAmount = computed(() => (
+  Object.values(feeTotals.value).reduce((sum, amount) => sum + cents(amount), 0) + cents(orderFees.value)
+) / 100)
+const feeBreakdown = computed(() => {
+  const items: { label: string; amount: number }[] = []
+  for (const [key, label] of boxFeeFields) {
+    if (feeTotals.value[key] > 0) items.push({ label, amount: feeTotals.value[key] })
+  }
+  for (const [key, label] of extraFeeFields) {
+    const amount = Number(form.value[key] || 0)
+    if (amount > 0) items.push({ label, amount })
+  }
+  for (const fee of form.value.customFees || []) {
+    const amount = Number(fee.amount || 0)
+    if (amount > 0) items.push({ label: fee.feeName || '自定义费用', amount })
+  }
+  return items
 })
 
 watch(() => props.visible, async (v) => {
@@ -323,22 +427,36 @@ watch(() => props.visible, async (v) => {
     ])
     options.value = cfg.data || { boxSpecs: [], routes: [], packServiceFees: [], insuranceConfigs: [] }
     detail.value = res.data
+    for (const box of detail.value?.boxes || []) box.routeFee = feeOrNull(box.routeFee)
+    if (res.data.linkedRouteId) options.value.routes = options.value.routes.filter((x:any) => x.id === res.data.linkedRouteId)
+    channelId.value = res.data?.channels?.some((channel: { id: number }) => channel.id === res.data.channelId)
+      ? res.data.channelId : undefined
+    shipmentDetails.value = initDeclaration({
+      receiverName: res.data?.receiverName || '',
+      receiverPhone: res.data?.receiverPhone || '',
+      countryCode: res.data?.receiverCountry || '',
+      province: res.data?.receiverProvince || '',
+      city: res.data?.receiverCity || '',
+      district: res.data?.receiverDistrict || '',
+      postCode: res.data?.receiverPostCode || '',
+      address: res.data?.receiverAddress || '',
+      ...res.data?.shipmentDetails,
+    })
     billingMethod.value = (res.data?.billingMethod || 'PACKAGE') === 'ORDER' ? 'ORDER' : 'PACKAGE'
-    form.value.remoteFee = Number(res.data?.remoteFee || 0)
-    form.value.overweightFee = Number(res.data?.overweightFee || 0)
-    form.value.oversizeFee = Number(res.data?.oversizeFee || 0)
-    form.value.extraFee = Number(res.data?.extraFee || 0)
-    form.value.storageFee = Number(res.data?.storageFee || 0)
-    form.value.inspectionFee = Number(res.data?.inspectionFee || 0)
+    form.value.remoteFee = feeOrNull(res.data?.remoteFee)
+    form.value.overweightFee = feeOrNull(res.data?.overweightFee)
+    form.value.oversizeFee = feeOrNull(res.data?.oversizeFee)
+    form.value.extraFee = feeOrNull(res.data?.extraFee)
+    form.value.storageFee = feeOrNull(res.data?.storageFee)
+    form.value.inspectionFee = feeOrNull(res.data?.inspectionFee)
     form.value.quoteRemark = res.data?.quoteRemark || ''
-    form.value.actualQuoteAmount = Number(res.data?.actualQuoteAmount || res.data?.orderTotalAmount || 0)
     form.value.customFees = (res.data?.fees || [])
       .filter((f: any) => f.feeType === 'CUSTOM')
       .map((f: any) => ({
         feeType: 'CUSTOM',
         feeName: f.feeName || '',
         feeNameEn: f.feeNameEn || '',
-        amount: Number(f.amount || 0),
+        amount: feeOrNull(f.amount),
         remark: f.remark || '',
       }))
   } catch (e: any) {
@@ -347,18 +465,12 @@ watch(() => props.visible, async (v) => {
     loading.value = false
   }
 })
-watch(totalAmount, (v) => {
-  if (!actualQuoteTouched.value) {
-    form.value.actualQuoteAmount = Number(v || 0)
-  }
-})
-
 function editBox(index: number) {
   editingBoxIndex.value = index
   const source = detail.value?.boxes?.[index] || {}
   boxEdit.value = {
     ...source,
-    routeId: source.routeId || undefined,
+    routeId: detail.value?.linkedRouteId || source.routeId || undefined,
     boxItems: source.boxItems?.length ? source.boxItems : [{
       weight: Number(source.weight || source.actualWeight || 0),
       lengthCm: Number(source.lengthCm || 0),
@@ -370,7 +482,7 @@ function editBox(index: number) {
   boxEditVisible.value = true
 }
 function addCustomFee() {
-  form.value.customFees.push({ feeType: 'CUSTOM', feeName: '', feeNameEn: '', amount: 0, remark: '' })
+  form.value.customFees.push({ feeType: 'CUSTOM', feeName: '', feeNameEn: '', amount: null, remark: '' })
 }
 function removeCustomFee(index: number) {
   form.value.customFees.splice(index, 1)
@@ -392,6 +504,33 @@ function packageSummary({ columns, data }: any) {
 
 async function confirmQuote() {
   if (!props.orderId || !detail.value || submitting.value) return
+  if (!channelId.value) {
+    ElMessage.warning('请选择发货渠道')
+    return
+  }
+  if (isHuomc.value && !detail.value.customerDeclarationConfirmed) {
+    const details = shipmentDetails.value
+    if (!details.receiverName || !details.receiverPhone || !details.address
+      || !/^[A-Z]{2}$/i.test(details.countryCode) || !/^[A-Z]{3}$/i.test(details.invoiceCurrencyCode)) {
+      ElMessage.warning('请填写收件资料、两位国家码和三位申报币种')
+      return
+    }
+    if (details.declaredInvoiceCurrencyCode && !/^[A-Z]{3}$/i.test(details.declaredInvoiceCurrencyCode)) {
+      ElMessage.warning('出口申报币种须填写三位币种代码')
+      return
+    }
+    const boxNos: string[] = (detail.value?.boxes || []).map((box: { boxNo: string }) => box.boxNo)
+    if (boxNos.length > 1 && (details.items.some(item => !boxNos.includes(item.boxNo))
+      || boxNos.some(boxNo => !details.items.some(item => item.boxNo === boxNo)))) {
+      ElMessage.warning('请给每个成品箱至少填写一条商品申报')
+      return
+    }
+    if (details.items.some(item => !item.cnName || !item.enName || !(Number(item.quantity) > 0)
+      || item.unitPrice === '' || item.declaredUnitPrice === '')) {
+      ElMessage.warning('请补全每种商品的中英文品名、数量和两种申报单价')
+      return
+    }
+  }
   const boxes = detail.value?.boxes || []
   if (!boxes.length) {
     ElMessage.warning('至少需要一个件包')
@@ -407,17 +546,20 @@ async function confirmQuote() {
     ElMessage.warning('件包计费重不能小于 0')
     return
   }
-  if (Number(form.value.actualQuoteAmount || 0) < 0) {
-    ElMessage.warning('实际报价不能小于 0')
+  if (totalAmount.value <= 0) {
+    ElMessage.warning('客户应付必须大于 0，请核对费用明细')
     return
   }
   submitting.value = true
   try {
     await adminOpsApi.orderQuoteConfirm(props.orderId, {
       ...form.value,
-      customFees: (form.value.customFees || []).filter((x: any) => x.feeType === 'CUSTOM'),
+      ...Object.fromEntries(extraFeeFields.map(([key]) => [key, form.value[key] ?? 0])),
+      channelId: channelId.value,
+      shipmentDetails: isHuomc.value && !detail.value.customerDeclarationConfirmed ? declarationPayload(shipmentDetails.value) : undefined,
+      customFees: (form.value.customFees || []).filter((x: any) => x.feeType === 'CUSTOM')
+        .map((x: any) => ({ ...x, amount: x.amount ?? 0 })),
       billingMethod: billingMethod.value,
-      actualQuoteAmount: Number(form.value.actualQuoteAmount || totalAmount.value || 0),
       boxes: boxes.map((b: any) => ({
         id: b.id,
         boxNo: b.boxNo,
@@ -432,12 +574,11 @@ async function confirmQuote() {
         widthCm: b.widthCm,
         heightCm: b.heightCm,
         serviceOption: b.serviceOption,
-        routeFee: b.routeFee,
+        routeFee: b.routeFee ?? 0,
         operationFee: b.operationFee,
         boxFee: b.boxFee,
         insuranceFee: b.insuranceFee,
         customFee: b.customFee,
-        totalAmount: b.totalAmount,
         boxItems: b.boxItems || [],
         images: parseImages(b.imagesJson),
         remark: b.remark,
@@ -447,40 +588,10 @@ async function confirmQuote() {
     emit('done')
     emit('update:visible', false)
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message || '报价提交失败')
+    ElMessage.error(e?.response?.data?.message || e?.message || '报价提交失败')
   } finally {
     submitting.value = false
   }
-}
-function addBox() {
-  if (!detail.value) return
-  if (!detail.value.boxes) detail.value.boxes = []
-  if (billingMethod.value === 'ORDER' && detail.value.boxes.length >= 1) {
-    ElMessage.warning('订单计费模式只能有1个件包')
-    return
-  }
-  const idx = detail.value.boxes.length + 1
-  detail.value.boxes.push({
-    id: null,
-    boxNo: `${detail.value.orderNo || 'BOX'}-${idx}`,
-    actualWeight: 0,
-    weight: 0,
-    volumeM3: 0,
-    volumeWeight: 0,
-    billingWeight: 0,
-    density: 0,
-    routeName: '',
-    serviceOption: '',
-    customFee: 0,
-    routeFee: 0,
-    operationFee: 0,
-    boxFee: 0,
-    insuranceFee: 0,
-    totalAmount: 0,
-    boxItems: [{ weight: 0, lengthCm: 0, widthCm: 0, heightCm: 0 }],
-    imagesJson: '[]',
-    remark: '',
-  })
 }
 
 function money(v: any) {
@@ -499,12 +610,17 @@ async function recalcBoxEdit() {
     recalcLocalTotal()
     return
   }
-  const est = await adminOpsApi.routeEstimate(boxEdit.value.routeId, {
+  const editingBox = boxEdit.value
+  const routeId = editingBox.routeId
+  const previousFee = editingBox.routeFee
+  const est = await adminOpsApi.routeEstimate(routeId, {
     actualWeight: Number(boxEdit.value.actualWeight || 0),
     lengthCm: Number(boxEdit.value.lengthCm || 0),
     widthCm: Number(boxEdit.value.widthCm || 0),
     heightCm: Number(boxEdit.value.heightCm || 0),
   })
+  if (!boxEditVisible.value || boxEdit.value !== editingBox || editingBox.routeId !== routeId
+    || editingBox.routeFee !== previousFee) return
   const d = est.data || {}
   boxEdit.value.routeFee = Number(d.routeFee || 0)
   boxEdit.value.routeName = (options.value.routes || []).find((x: any) => x.id === boxEdit.value.routeId)?.routeName || ''
@@ -512,9 +628,9 @@ async function recalcBoxEdit() {
 }
 function recalcLocalTotal() {
   const boxItems = Array.isArray(boxEdit.value.boxItems) ? boxEdit.value.boxItems : []
-  const divisor = Number(
-    (options.value.routes || []).find((x: any) => x.id === boxEdit.value.routeId)?.volumeWeightFactor || 6000,
-  ) || 6000
+  const route = (options.value.routes || []).find((x: any) => x.id === boxEdit.value.routeId)
+  const divisor = Number(route?.volumeWeightFactor) || 6000
+  const unit = Number(route?.roundingUnit) || 0.1
   let sumWeight = 0
   let sumVolumeWeight = 0
   let sumBillingWeight = 0
@@ -531,10 +647,11 @@ function recalcLocalTotal() {
     const vm3 = (l * wd * h) / 1000000
     it.volumeM3 = Number(vm3.toFixed(6))
     it.volumeWeight = Number(vw.toFixed(3))
-    it.billingWeight = Number(Math.max(w, vw).toFixed(3))
+    const base = route?.billingMethod === 'VOLUME' ? it.volumeWeight : Math.max(w, it.volumeWeight)
+    it.billingWeight = route ? Number((Math.ceil(base / unit - 1e-9) * unit).toFixed(3)) : base
     sumWeight += w
     sumVolumeWeight += vw
-    sumBillingWeight += Math.max(w, vw)
+    sumBillingWeight += it.billingWeight
     sumVolumeM3 += vm3
     if (l > maxL) maxL = l
     if (wd > maxW) maxW = wd
@@ -588,8 +705,6 @@ function saveBoxEdit() {
     boxItems: boxEdit.value.boxItems || [],
     imagesJson: JSON.stringify(boxEdit.value.images || []),
   }
-  const pTotal = (detail.value.boxes || []).reduce((s: number, b: any) => s + Number(b.totalAmount || 0), 0)
-  detail.value.packageTotalAmount = pTotal
   boxEditVisible.value = false
 }
 function addBoxItem() {
@@ -606,29 +721,9 @@ function removeBoxItem(index: number) {
   boxEdit.value.boxItems.splice(index, 1)
   recalcLocalTotal()
 }
-function previewBoxImages() {
-  const cnt = (boxEdit.value.images || []).length
-  if (!cnt) {
-    ElMessage.info('暂无打包图片')
-    return
-  }
-  ElMessage.info(`当前共有 ${cnt} 张图片`)
-}
-watch(billingMethod, async (v, oldV) => {
-  if (!detail.value || v === oldV) return
-  if (v === 'ORDER' && (detail.value.boxes || []).length > 1) {
-    try {
-      await ElMessageBox.confirm('订单计费只能保留一个件包，是否只保留第一个？', '计费方式切换', {
-        confirmButtonText: '保留第一个',
-        cancelButtonText: '取消切换',
-        type: 'warning',
-      })
-      detail.value.boxes = [detail.value.boxes[0]]
-      detail.value.packageTotalAmount = Number(detail.value.boxes[0]?.totalAmount || 0)
-    } catch {
-      billingMethod.value = oldV || 'PACKAGE'
-      return
-    }
+watch(billingMethod, value => {
+  if (value === 'ORDER' && (detail.value?.boxes?.length || 0) > 1) {
+    billingMethod.value = 'PACKAGE'
   }
 })
 function calcDensity(bw: any, vm3: any) {
@@ -637,3 +732,55 @@ function calcDensity(bw: any, vm3: any) {
   return Number((Number(bw || 0) / v).toFixed(4))
 }
 </script>
+
+<style scoped>
+.quote-body {
+  max-height: calc(92dvh - 9rem);
+  overflow-y: auto;
+  color: #17212e;
+  font-size: .9375rem;
+}
+.quote-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(19rem, 1fr);
+  gap: 1rem;
+  align-items: start;
+  margin-top: .875rem;
+}
+.quote-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; min-width: 0; }
+.quote-card, .quote-fold { min-width: 0; border: 1px solid #dce4ec; border-radius: .75rem; background: #fff; }
+.quote-card { padding: 1rem; }
+.quote-main > :is(.quote-card, .quote-fold) { overflow: hidden; }
+.quote-main :deep(.el-table) { width: 100%; }
+.quote-freight-input { width: 100%; max-width: 10rem; }
+.quote-card h3 { font-size: 1rem; font-weight: 700; margin: 0; }
+.quote-card h3 span, .quote-fold summary span { font-weight: 400; color: #53617a; }
+.quote-fold summary { cursor: pointer; padding: .75rem 1rem; font-weight: 650; }
+.quote-fold summary span { margin-inline-start: .5rem; }
+.quote-fold[open] summary { border-bottom: 1px solid #e5ebf2; }
+.quote-fold > p, .quote-fold > label { margin: .75rem 1rem; }
+.quote-recipient { background: #f4f7fb; }
+.quote-recipient summary { line-height: 1.6; }
+.quote-recipient summary .quote-recipient-link { color: #005bbf; }
+.quote-recipient-detail { display: grid; gap: .25rem; padding: .75rem 1rem; overflow-wrap: anywhere; }
+.quote-section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-bottom: .625rem; }
+.quote-amount { background: #edf5ff; border-radius: .625rem; padding: .75rem 1rem; margin-block: .75rem; color: #004a99; }
+.quote-amount span { display: block; font-weight: 650; }
+.quote-amount strong { display: block; font-size: 1.875rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.quote-charges { margin-bottom: .75rem; }
+.quote-charges div { display: flex; justify-content: space-between; gap: .75rem; padding: .375rem 0; }
+.quote-charges-subtotal { border-top: 1px solid #e5ebf2; margin-top: .25rem; padding-top: .6rem; font-weight: 700; }
+.quote-charge-item { color: #53617a; font-size: .875rem; }
+.quote-charge-item dt { padding-left: .75rem; }
+.quote-charges dd { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quote-fee-inputs { display: flex; flex-wrap: wrap; gap: .625rem 1.25rem; padding: .75rem 1rem 0; }
+.quote-fee-inputs label { display: flex; align-items: center; gap: .5rem; }
+.quote-fee-inputs :deep(.el-input-number) { width: 8.5rem; }
+.quote-fees[open] { padding-bottom: .75rem; }
+.quote-fees > .el-button { margin-left: 1rem; }
+.quote-fees > .el-table { margin: 0 1rem; width: calc(100% - 2rem); }
+.quote-note { color: #53617a; margin-top: .75rem; font-size: .875rem; line-height: 1.5; }
+@media (max-width: 850px) {
+  .quote-grid { grid-template-columns: 1fr; }
+}
+</style>

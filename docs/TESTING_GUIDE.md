@@ -138,7 +138,7 @@ GET /api/wms/parcel/list?status=0
 ```yaml
 huomc:
   token-id: 745
-  access-token: 65R6dggTkMBHYoFmssIyICvuG9Qy9PYB
+  access-token: ${WAREHOUSE_HUOMC_ACCESS_TOKEN}  # 真实值放 ~/.config/warehouse/local-secrets.properties，勿写入仓库
 ```
 
 然后在 Swagger 测试发货接口：
